@@ -182,7 +182,9 @@ final class ScratchRootsTests: XCTestCase {
         let busy = try folder("other/busy", days: 5)
         let guards = Guards(openPaths: [], cwdPaths: [busy], launchAgentStrings: [])
         var skips: [Skip] = []
-        let plan = ScratchpadJanitor.plan(cfg, guards: guards, now: Date(), skips: &skips)
+        var issues: [Issue] = []
+        let plan = ScratchpadJanitor.plan(cfg, guards: guards, now: Date(), threads: .success([:]),
+                                          skips: &skips, issues: &issues)
         XCTAssertEqual(plan.map(\.target), [session, thread])
         XCTAssertEqual(skips.map(\.target), [busy])
 
@@ -190,6 +192,60 @@ final class ScratchRootsTests: XCTestCase {
         XCTAssertEqual(plan.map { ScratchpadJanitor.execute($0, cfg).status }, [.removed, .removed])
         XCTAssertFalse(FS.exists(root + "/claude/-Users-me-app"))
         XCTAssertTrue(FS.exists(root + "/t3"))
+    }
+
+    func testFoldersOfLiveT3ThreadsStay() throws {
+        var cfg = Config()
+        cfg.scratchpadRoot = root + "/claude"
+        cfg.scratchRoots = [root + "/t3"]
+        let live = try folder("t3/2026-12-13-you-are-the-argent-review-06cac0ab", days: 5)
+        let unused = try folder("t3/2026-12-01-archived-1a2b3c4d", days: 5)
+        var skips: [Skip] = []
+        var issues: [Issue] = []
+        let plan = ScratchpadJanitor.plan(cfg, guards: none, now: Date(), threads: .success([live: "Argent review"]),
+                                          skips: &skips, issues: &issues)
+        XCTAssertEqual(plan.map(\.target), [unused])
+        XCTAssertEqual(skips.map(\.target), [live])
+        XCTAssertEqual(skips.map(\.reason), ["untouched for 5 days, but in use (T3 thread: Argent review)"])
+        XCTAssertEqual(issues, [])
+    }
+
+    func testThreadFoldersStayWhenT3CannotBeRead() throws {
+        var cfg = Config()
+        cfg.scratchpadRoot = root + "/claude"
+        cfg.scratchRoots = [root + "/t3"]
+        let session = try folder("claude/-Users-me-app/0c1d2e3f", days: 5)
+        let thread = try folder("t3/2026-11-11-check-it-52fc5e47", days: 5)
+        var skips: [Skip] = []
+        var issues: [Issue] = []
+        let plan = ScratchpadJanitor.plan(cfg, guards: none, now: Date(), threads: .failure(JanitorError("database is locked")),
+                                          skips: &skips, issues: &issues)
+        XCTAssertEqual(plan.map(\.target), [session])
+        XCTAssertEqual(skips.map(\.target), [thread])
+        XCTAssertEqual(skips.map(\.reason), ["untouched for 5 days, but T3 threads cannot be read"])
+        XCTAssertEqual(issues, [Issue(.scratchpad, "database is locked; thread scratch folders are kept until T3 can be read")])
+    }
+
+    func testLiveT3ThreadsAreReadFromItsDatabase() throws {
+        let db = root + "/statev2.sqlite"
+        let sql = """
+            CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, title TEXT NOT NULL,
+              archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
+            INSERT INTO orchestration_v2_projection_threads VALUES
+              ('a', 'Argent review', NULL, NULL, '{"worktreePath": "\(root)/live"}'),
+              ('b', 'Archived', '2026-12-01T00:00:00Z', NULL, '{"worktreePath": "\(root)/archived"}'),
+              ('c', 'Deleted', NULL, '2026-12-01T00:00:00Z', '{"worktreePath": "\(root)/deleted"}'),
+              ('d', 'Project root', NULL, NULL, '{"worktreePath": null}'),
+              ('e', 'Broken', NULL, NULL, 'not json');
+            """
+        XCTAssertTrue(Shell.run(["sqlite3", db, sql]).ok)
+        XCTAssertEqual(try T3Threads.liveFolders(database: db), ["\(root)/live": "Argent review"])
+        XCTAssertEqual(try T3Threads.liveFolders(database: root + "/missing.sqlite"), [:])
+        XCTAssertThrowsError(try T3Threads.liveFolders(database: root))
+    }
+
+    func testNoMatchingThreadPrintsNothing() throws {
+        XCTAssertEqual(try T3Threads.parse("\n"), [:])
     }
 
     func testThreadFolderLabelIsItsName() {

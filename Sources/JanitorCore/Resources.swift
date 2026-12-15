@@ -244,15 +244,32 @@ enum SimulatorJanitor {
 enum ScratchpadJanitor {
     /// Claude Code keeps one directory per session under `<scratchpadRoot>/<project>/<session>`;
     /// other agents keep one per thread directly in a `scratchRoots` entry.
-    static func plan(_ cfg: Config, guards: Guards, now: Date, skips: inout [Skip]) -> [Action] {
+    /// `threads` maps each folder a live T3 thread works in to its title.
+    static func plan(_ cfg: Config, guards: Guards, now: Date, threads: Result<[String: String], Error>,
+                     skips: inout [Skip], issues: inout [Issue]) -> [Action] {
         let cutoff = now.addingTimeInterval(-cfg.scratchpadIdleDays * 86400)
-        let projects = subfolders(cfg.scratchpadRoot)
-        let sessions = projects.flatMap(subfolders) + cfg.scratchRoots.flatMap(subfolders)
-        return sessions.compactMap { dir -> Action? in
+        let sessions = subfolders(cfg.scratchpadRoot).flatMap(subfolders)
+        let threadFolders = cfg.scratchRoots.flatMap(subfolders)
+        if case .failure(let error) = threads {
+            issues.append(Issue(.scratchpad, "\(error); thread scratch folders are kept until T3 can be read"))
+        }
+        return (sessions + threadFolders).compactMap { dir -> Action? in
             let newest = FS.newestMTime(dir, newerThan: cutoff) ?? .distantPast
             guard newest <= cutoff else { return nil }
-            return planPath(.scratchpad, dir, reason: "untouched for \(days(newest, now)) days",
-                            cfg: cfg, guards: guards, skips: &skips)
+            let reason = "untouched for \(days(newest, now)) days"
+            if let veto = t3Veto(dir, threads: threads, isThreadFolder: threadFolders.contains(dir)) {
+                skips.append(Skip(category: .scratchpad, target: dir, reason: "\(reason), but \(veto)"))
+                return nil
+            }
+            return planPath(.scratchpad, dir, reason: reason, cfg: cfg, guards: guards, skips: &skips)
+        }
+    }
+
+    /// Why T3 may still need `dir`, or nil.
+    static func t3Veto(_ dir: String, threads: Result<[String: String], Error>, isThreadFolder: Bool) -> String? {
+        switch threads {
+        case .success(let live): return live[FS.canonical(dir)].map { "in use (T3 thread: \($0))" }
+        case .failure: return isThreadFolder ? "T3 threads cannot be read" : nil
         }
     }
 
