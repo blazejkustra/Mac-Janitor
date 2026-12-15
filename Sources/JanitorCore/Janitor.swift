@@ -71,7 +71,9 @@ public enum Janitor {
                                 + "in System Settings > Privacy & Security"))
         }
         ScanProgress.step("Checking agent scratch folders")
-        let scratch = cfg.enabled(.scratchpad) ? ScratchpadJanitor.plan(cfg, guards: guards, now: started, skips: &skips) : []
+        let scratch = cfg.enabled(.scratchpad)
+            ? ScratchpadJanitor.plan(cfg, guards: guards, now: started, threads: Result { try T3Threads.liveFolders() },
+                                     skips: &skips, issues: &issues) : []
         ScanProgress.found(.scratchpad, scratch, skips)
         ScanProgress.step("Checking Android emulators")
         let avds = cfg.enabled(.avd) ? AVDJanitor.plan(cfg, guards: guards, now: started, skips: &skips) : []
