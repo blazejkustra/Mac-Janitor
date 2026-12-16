@@ -434,7 +434,7 @@ final class Store: ObservableObject {
         checkingItems = true
         defer { checkingItems = false }
         let checked = await Task.detached(priority: .userInitiated) {
-            Result { try Revalidation.check(actions, cfg: cfg, guards: Guards.gather()) }
+            Result { try Revalidation.check(actions, cfg: cfg, guards: Guards.gather(staleAfterHours: cfg.staleHolderHours)) }
         }.value
         // A finished preview replaced the one checked, and is fresh itself.
         guard let current = preview, current.startedAt == base.startedAt else { return true }

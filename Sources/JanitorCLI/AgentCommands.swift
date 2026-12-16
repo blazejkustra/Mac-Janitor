@@ -4,8 +4,8 @@ import JanitorCore
 /// Commands for an agent reviewing the disk: what a run would remove, what it keeps and why,
 /// what no rule covers, and removing or pinning one item through the run's own guards.
 public enum AgentCLI {
-    static let commands: Set<String> = ["plan", "skips", "unknown", "inspect", "remove", "pin", "unpin"]
-    static let pathCommands: Set<String> = ["inspect", "remove", "pin", "unpin"]
+    static let commands: Set<String> = ["plan", "skips", "unknown", "inspect", "remove", "pin", "unpin", "stop-holders"]
+    static let pathCommands: Set<String> = ["inspect", "remove", "pin", "unpin", "stop-holders"]
 
     public static let usage = """
            janitor plan [--json]
@@ -15,6 +15,7 @@ public enum AgentCLI {
            janitor remove <path> [--yes] [--json]
            janitor pin <path> [--json]
            janitor unpin <path> [--json]
+           janitor stop-holders <path> [--pid <n>]... [--json]
 
       plan           what a run would remove: path, category, bytes, reason
       skips          what a run keeps and why, with the processes holding each item
@@ -23,6 +24,8 @@ public enum AgentCLI {
       remove         remove one item, only if a run would remove it now; needs --yes
                      unless confirmed at a terminal
       pin, unpin     keep a path for good, or stop keeping it
+      stop-holders   list the stale processes holding a path: orphaned, idle, with no terminal;
+                     stops the ones named with --pid, or all after a yes at a terminal
     """
 
     struct Arguments: Equatable {
@@ -31,6 +34,7 @@ public enum AgentCLI {
         var json = false
         var yes = false
         var minGB = 1.0
+        var pids: [Int] = []
 
         static func parse(_ args: [String]) -> Arguments? {
             guard let command = args.first, commands.contains(command) else { return nil }
@@ -40,6 +44,9 @@ public enum AgentCLI {
                 switch arg {
                 case "--json": parsed.json = true
                 case "--yes" where command == "remove": parsed.yes = true
+                case "--pid" where command == "stop-holders":
+                    guard let pid = rest.popFirst().flatMap({ Int($0) }), pid > 1 else { return nil }
+                    parsed.pids.append(pid)
                 case "--min-gb" where command == "unknown":
                     guard let value = rest.popFirst().flatMap(Double.init), value > 0 else { return nil }
                     parsed.minGB = value
@@ -74,6 +81,7 @@ public enum AgentCLI {
             case "inspect": return try inspect(path!, cfg, out)
             case "remove": return try remove(path!, cfg, yes: parsed.yes, out)
             case "pin": return try pin(path!, cfg, out)
+            case "stop-holders": return try stopHolders(path!, cfg, pids: parsed.pids, out)
             default: return try unpin(path!, cfg, out)
             }
         } catch {
@@ -319,6 +327,40 @@ public enum AgentCLI {
         return 0
     }
 
+    struct StopOutput: Encodable {
+        var path: String
+        var stopped: [HolderStop.Outcome]
+    }
+
+    /// Stops stale holders of `path`: those named by pid, or all of them once confirmed at a terminal.
+    static func stopHolders(_ path: String, _ cfg: Config, pids: [Int], _ out: Output) throws -> Int32 {
+        let stale = HolderStop.staleHolders(of: path, guards: try Guards.gather(staleAfterHours: cfg.staleHolderHours))
+        guard !stale.isEmpty else { throw JanitorError("no stale process holds \(path); see `janitor inspect`") }
+        if let pid = pids.first(where: { pid in !stale.contains { $0.pid == pid } }) {
+            throw JanitorError("pid \(pid) is not a stale holder of \(path)")
+        }
+        var chosen = stale.filter { pids.contains($0.pid ?? 0) }
+        if pids.isEmpty {
+            let list = stale.map { "  \(staleLine($0))" }.joined(separator: "\n")
+            guard isInteractive() else {
+                throw JanitorError("name the processes to stop with --pid; stale holders of \(path):\n\(list)")
+            }
+            FileHandle.standardError.write(Data("Stale holders of \(path):\n\(list)\nStop them? [y/N] ".utf8))
+            guard readAnswer()?.lowercased().hasPrefix("y") == true else { throw JanitorError("nothing stopped: not confirmed") }
+            chosen = stale
+        }
+        let outcomes = HolderStop.stop(chosen)
+        for o in outcomes { log("stop-holders \(path): \(o.process) (pid \(o.pid)) \(o.result): \(o.command ?? "")") }
+        out.emit(StopOutput(path: path, stopped: outcomes)) {
+            outcomes.map { "\($0.result) \($0.process) (pid \($0.pid)): \($0.command ?? "")" }
+        }
+        return outcomes.allSatisfy { $0.result == "stopped" || $0.result == "killed" } ? 0 : 1
+    }
+
+    static func staleLine(_ h: Holder) -> String {
+        "\(h.process) (pid \(h.pid ?? 0)), \(h.note ?? "stale"): \(h.command ?? "")"
+    }
+
     // MARK: - Helpers
 
     static func preview(_ cfg: Config) throws -> (Report, Janitor.RunDetails) {
@@ -359,6 +401,7 @@ public enum AgentCLI {
 
     static func holderLine(_ h: Holder) -> String {
         "\(h.process)\(h.pid.map { " (pid \($0))" } ?? "") \(h.kind.rawValue) \(h.path)"
+            + (h.standing.map { " [\($0.rawValue)\(h.note.map { ": " + $0 } ?? "")]" } ?? "")
     }
 
     static func issueLine(_ i: Issue) -> String { "issue \(i.category.rawValue): \(i.message)" }

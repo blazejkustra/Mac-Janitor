@@ -31,6 +31,8 @@ public struct Config: Codable, Equatable, Sendable {
     /// A cache entry goes once nothing in it was written or read for this long.
     public var cacheIdleDays = 7.0
     public var trashIdleDays = 7.0
+    /// A process holding a path counts as stale once orphaned and idle for this long.
+    public var staleHolderHours = 12.0
     public var largeFileIdleDays = 60.0
     public var largeFileMinGB = 0.5
 
