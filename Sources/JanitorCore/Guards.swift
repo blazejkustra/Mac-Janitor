@@ -102,6 +102,11 @@ public struct Guards {
     /// A process working directory at or under `path`.
     public func workingDirectory(in path: String) -> String? { Self.first(at: path, in: cwdPaths) }
 
+    /// The working directory of process `pid`, if lsof saw it.
+    public func workingDirectory(ofProcess pid: Int) -> String? {
+        holderRecords.first { $0.pid == pid && $0.kind == .cwd }?.path
+    }
+
     /// A path at or under `path` that the watchman daemon holds open.
     public func watchmanHold(in path: String) -> String? { Self.first(at: path, in: watchmanPaths) }
 
