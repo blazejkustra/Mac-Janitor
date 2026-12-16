@@ -32,6 +32,9 @@ public struct WorktreeFacts: Codable, Sendable {
     /// A merged PR whose head contains HEAD (covers squash merges).
     public var mergedPR: Int?
     public var openPR: Int?
+    /// Set when this run's fetch of its repo failed: how old the refs that judged it are,
+    /// as in "refs 3.2 days old".
+    public var staleRefs: String?
 
     public init(path: String, isGit: Bool, idleDays: Double) {
         self.path = path
@@ -384,11 +387,15 @@ final class WorktreeJanitor {
         ScanProgress.folder(repo)
         var mainRef = "origin/main"
         var prs: [PRInfo] = []
+        var staleRefs: String?
         // A local-only repo has nothing to fetch, and only GitHub has PRs to ask gh about.
         let origin = git(["remote", "get-url", "origin"], cwd: repo)
         if wantWhole && origin.ok {
-            let fetch = Shell.run(["git", "fetch", "origin", "--prune", "--quiet"], cwd: repo, timeout: 300)
-            if !fetch.ok { issues.append(Issue(.worktree, "git fetch failed in \(repo), merge checks use stale refs: \(fetch.stderr)")) }
+            let fetch = GitFetch.origin(gitDir: FS.canonical(repo + "/.git"), checkout: repo, timeout: 300, now: now)
+            if !fetch.ok {
+                staleRefs = fetch.refsAge
+                issues.append(Issue(.worktree, "git fetch failed in \(repo), merge checks use \(fetch.refsAge): \(fetch.shell.stderr)"))
+            }
             let head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd: repo)
             if head.ok { mainRef = head.stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
             if origin.stdout.contains("github.com") { prs = fetchPRs(repo) }
@@ -418,6 +425,7 @@ final class WorktreeJanitor {
         for (path, entry) in paths {
             let c = checkout(path, entry: entry, repo: repo, nested: nested) { f in
                 if let entry, wantWhole { self.addGitFacts(&f, entry, repo: repo, mainRef: mainRef, prs: prs) }
+                f.staleRefs = staleRefs
             }
             checkouts.append(c)
             links += c.nodeModules.flatMap { self.links(checkout: path, nodeModules: $0) }
@@ -661,7 +669,7 @@ final class WorktreeJanitor {
         if fetchedClones[clone] == nil {
             let fetch = fetchOrigin(clone)
             if !fetch.ok {
-                issues.append(Issue(.worktree, "git fetch failed in \(clone), submodule checks use stale refs: \(fetch.stderr)"))
+                issues.append(Issue(.worktree, "git fetch failed in \(clone), submodule checks use \(fetch.refsAge): \(fetch.shell.stderr)"))
             }
             fetchedClones[clone] = fetch.ok
         }
@@ -669,14 +677,15 @@ final class WorktreeJanitor {
     }
 
     /// `.gitmodules` often names GitHub over SSH while the Mac only has gh's HTTPS credentials.
-    func fetchOrigin(_ clone: String) -> ShellResult {
-        let fetch = ["fetch", "origin", "--prune", "--quiet"]
-        let first = Shell.run(["git", "--git-dir=\(clone)"] + fetch, timeout: 120)
+    func fetchOrigin(_ clone: String) -> GitFetch.Result {
+        let first = GitFetch.origin(gitDir: clone, timeout: 120, now: now)
         let url = Shell.run(["git", "--git-dir=\(clone)", "remote", "get-url", "origin"]).stdout
         guard !first.ok, url.hasPrefix("git@github.com:") || url.hasPrefix("ssh://git@github.com/") else { return first }
         let https = ["-c", "url.https://github.com/.insteadOf=git@github.com:",
                      "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/"]
-        return Shell.run(["git", "--git-dir=\(clone)"] + https + fetch, timeout: 120)
+        var second = GitFetch.origin(gitDir: clone, config: https, timeout: 120, now: now)
+        second.refsAgeDays = first.refsAgeDays
+        return second
     }
 
     /// The commits among `tips` that no remote-tracking ref of `clone` holds, or nil if git fails.
