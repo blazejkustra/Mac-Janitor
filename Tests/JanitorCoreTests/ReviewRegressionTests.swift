@@ -3,6 +3,7 @@ import XCTest
 
 /// Regressions from review: each drives the planner against real fixture repos.
 final class ReviewRegressionTests: XCTestCase {
+    let savedFetchState = GitFetch.stateDir
     var root = ""
 
     @discardableResult
@@ -63,9 +64,11 @@ final class ReviewRegressionTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("janitor-rr-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         root = FS.canonical(root)
+        GitFetch.stateDir = root + "/fetch"
     }
 
     override func tearDownWithError() throws {
+        GitFetch.stateDir = savedFetchState
         Safety.protectedPaths = []
         Watchman.run = { Shell.run(["watchman", "--no-spawn"] + $0, timeout: 30) }
         try? FileManager.default.removeItem(atPath: root)

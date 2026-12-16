@@ -3,6 +3,7 @@ import XCTest
 
 /// Drives WorktreeJanitor against a real repo with backdated worktrees.
 final class WorktreeIntegrationTests: XCTestCase {
+    let savedFetchState = GitFetch.stateDir
     var root = ""
     var repo: String { root + "/repo" }
     var wts: String { root + "/repo-worktrees" }
@@ -42,6 +43,7 @@ final class WorktreeIntegrationTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("janitor-it-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: wts, withIntermediateDirectories: true)
         root = FS.canonical(root)
+        GitFetch.stateDir = root + "/fetch"
         sh(["git", "init", "-q", "--bare", "-b", "main", root + "/origin.git"], cwd: root)
         sh(["git", "clone", "-q", root + "/origin.git", repo], cwd: root)
         sh(["git", "config", "user.email", "t@example.com"])
@@ -55,6 +57,7 @@ final class WorktreeIntegrationTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        GitFetch.stateDir = savedFetchState
         Safety.protectedPaths = []
         try? FileManager.default.removeItem(atPath: root)
     }
@@ -210,5 +213,20 @@ final class WorktreeIntegrationTests: XCTestCase {
         XCTAssertTrue(salvage.contains(String(ref)), salvage)
         // Merged and pushed: nothing to keep.
         XCTAssertNil(results.first { $0.target == wts + "/merged" }?.salvage)
+    }
+
+    func testAFailedFetchMarksItsWorktreesWithTheAgeOfTheirRefs() throws {
+        sh(["git", "worktree", "add", "-q", "--detach", wts + "/w"])
+        sh(["git", "fetch", "-q", "origin"])
+        let t = time_t(Date().addingTimeInterval(-2 * 86400).timeIntervalSince1970)
+        var times = [timeval(tv_sec: t, tv_usec: 0), timeval(tv_sec: t, tv_usec: 0)]
+        utimes(repo + "/.git/FETCH_HEAD", &times)
+        sh(["git", "remote", "set-url", "origin", root + "/gone.git"])
+
+        let janitor = WorktreeJanitor(cfg: config(), guards: try Guards.gather())
+        _ = janitor.plan()
+
+        XCTAssertEqual(janitor.facts.first { $0.path == wts + "/w" }?.staleRefs, "refs 2.0 days old")
+        XCTAssertTrue(janitor.issues.contains { $0.message.contains("merge checks use refs 2.0 days old") }, "\(janitor.issues)")
     }
 }
