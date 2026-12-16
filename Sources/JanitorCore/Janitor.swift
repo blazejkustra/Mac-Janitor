@@ -178,7 +178,10 @@ public enum Janitor {
             record(dryRun ? a : a.command == nil ? removePath(a) : ToolCaches.execute(a))
         }
         for a in large where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : LargeFileJanitor.execute(a)) }
-        if !dryRun && only == nil { pruneSalvage(cfg, now: started, log: log) }
+        if !dryRun && only == nil {
+            pruneSalvage(cfg, now: started, log: log)
+            Quarantine.prune(now: started, log: log)
+        }
         for s in skips { log("skip \(s.category.rawValue) \(s.target): \(s.reason)") }
         for i in issues { log("issue \(i.category.rawValue): \(i.message)") }
 

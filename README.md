@@ -54,6 +54,7 @@ ln -s "/Applications/Mac Janitor.app/Contents/MacOS/MacJanitor" ~/.local/bin/jan
 | `janitor unknown [--min-gb N]` | large folders in the home folder no category covers |
 | `janitor inspect <path>` | everything Mac Janitor knows about one path |
 | `janitor remove <path> --yes` | remove one item, only if a run would remove it now |
+| `janitor remove <path> --uncovered` | remove a path no rule covers, after a confirmation (or `--yes --reason <text>`) and the same holder, pin and checkout guards; it waits in a quarantine for 24 hours before it is deleted |
 | `janitor pin <path>` / `unpin <path>` | keep a path for good, or stop keeping it |
 | `janitor stop-holders <path> --pid <n>` | stop a stale process holding a path: orphaned, idle for 12 hours, no terminal, no launchd job |
 
