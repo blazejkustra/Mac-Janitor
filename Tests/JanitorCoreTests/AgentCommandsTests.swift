@@ -82,6 +82,10 @@ final class AgentCommandsTests: XCTestCase {
         XCTAssertNil(AgentCLI.Arguments.parse(["remove"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["skips", "/x"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["inspect", "/x", "--yes"]))
+        let uncovered = AgentCLI.Arguments.parse(["remove", "/x", "--uncovered", "--yes", "--reason", "old renders"])
+        XCTAssertEqual(uncovered?.uncovered, true)
+        XCTAssertEqual(uncovered?.reason, "old renders")
+        XCTAssertNil(AgentCLI.Arguments.parse(["remove", "/x", "--reason", "old renders"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["unknown", "--min-gb", "lots"]))
     }
 
