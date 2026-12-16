@@ -82,6 +82,9 @@ final class AgentCommandsTests: XCTestCase {
         XCTAssertNil(AgentCLI.Arguments.parse(["remove"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["skips", "/x"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["inspect", "/x", "--yes"]))
+        XCTAssertEqual(AgentCLI.Arguments.parse(["stop-holders", "/x", "--pid", "42", "--pid", "43"])?.pids, [42, 43])
+        XCTAssertNil(AgentCLI.Arguments.parse(["stop-holders", "/x", "--pid", "1"]))
+        XCTAssertNil(AgentCLI.Arguments.parse(["remove", "/x", "--pid", "42"]))
         XCTAssertNil(AgentCLI.Arguments.parse(["unknown", "--min-gb", "lots"]))
     }
 
