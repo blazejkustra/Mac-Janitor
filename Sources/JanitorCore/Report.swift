@@ -34,9 +34,11 @@ public struct Action: Codable, Sendable, Identifiable {
     public var error: String?
     /// Where uncommitted changes or unreachable commits were preserved, if anywhere.
     public var salvage: String?
+    /// The tool's own cleanup that acts on `target` in place of removing it.
+    public var command: [String]?
 
     public init(category: Category, target: String, reason: String, bytes: Int64,
-                status: Status, error: String? = nil, salvage: String? = nil) {
+                status: Status, error: String? = nil, salvage: String? = nil, command: [String]? = nil) {
         self.category = category
         self.target = target
         self.reason = reason
@@ -44,6 +46,7 @@ public struct Action: Codable, Sendable, Identifiable {
         self.status = status
         self.error = error
         self.salvage = salvage
+        self.command = command
     }
 }
 

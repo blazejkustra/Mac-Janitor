@@ -119,7 +119,10 @@ public enum Janitor {
         let large = cfg.enabled(.largeFile) ? LargeFileJanitor.plan(cfg, guards: guards, now: started, scan: scan, skips: &skips) : []
         ScanProgress.found(.largeFile, large, skips)
         ScanProgress.step("Checking app and developer caches")
-        let caches = cfg.enabled(.cache) ? CacheJanitor.plan(cfg, guards: guards, now: started, skips: &skips) : []
+        var caches = cfg.enabled(.cache) ? CacheJanitor.plan(cfg, guards: guards, now: started, skips: &skips) : []
+        if cfg.enabled(.cache) {
+            caches += ToolCaches.plan(cfg, guards: guards, now: started, planned: caches.map(\.target), skips: &skips, issues: &issues)
+        }
         ScanProgress.found(.cache, caches, skips)
         ScanProgress.step("Checking temp folders")
         let temps = cfg.enabled(.temp) ? TempJanitor.plan(cfg, guards: guards, now: started, skips: &skips, issues: &issues) : []
@@ -166,7 +169,14 @@ public enum Janitor {
         }
         for a in sims where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : SimulatorJanitor.execute(a)) }
         for a in images where wanted(a) { record(dryRun ? a : DockerJanitor.execute(a)) }
-        for a in builds + caches + temps + trash where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : removePath(a)) }
+        func toolIdle(_ a: Action) -> Bool {
+            guard !dryRun, let busy = ToolCaches.busy(a) else { return true }
+            skips.append(Skip(category: a.category, target: a.target, reason: "\(a.reason), but \(busy)"))
+            return false
+        }
+        for a in builds + caches + temps + trash where wanted(a) && stillFree(a, a.target) && toolIdle(a) {
+            record(dryRun ? a : a.command == nil ? removePath(a) : ToolCaches.execute(a))
+        }
         for a in large where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : LargeFileJanitor.execute(a)) }
         if !dryRun && only == nil { pruneSalvage(cfg, now: started, log: log) }
         for s in skips { log("skip \(s.category.rawValue) \(s.target): \(s.reason)") }
