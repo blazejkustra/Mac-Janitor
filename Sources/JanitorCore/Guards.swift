@@ -26,7 +26,8 @@ public struct Guards {
     /// a stalled mount can run it past the timeout. Its paths come from the kernel either way.
     static let lsofArgs = ["lsof", "-n", "-b", "-w", "-Fpcfn"]
 
-    public static func gather() throws -> Guards {
+    /// Holders that are orphaned and idle for `staleAfterHours` are marked stale; they still veto.
+    public static func gather(staleAfterHours: Double = 12) throws -> Guards {
         // Every process of this user: cwd, executables, mapped and open files.
         let r = Shell.run(lsofArgs, timeout: 60)
         // lsof exits 1 over a single unreadable process; no output means no guard at all.
@@ -34,6 +35,9 @@ public struct Guards {
             throw JanitorError("lsof failed, so nothing in use can be told apart: \(r.stderr)")
         }
         let paths = parseLsof(r.stdout)
+        let holders = classify(paths.holders, processes: processes() ?? [:], launchdJobs: launchdJobs(),
+                               staleAfter: staleAfterHours * 3600, exists: { FS.lstatInfo($0) != nil })
+        let counted = holders.filter { $0.standing != .deletedFile && $0.standing != .daemon }
         var agentStrings: [(String, String)] = []
         let dir = Paths.home.appendingPathComponent("Library/LaunchAgents").path
         for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".plist") {
@@ -43,8 +47,83 @@ public struct Guards {
             else { continue }
             for s in strings(in: plist) { agentStrings.append((name, s)) }
         }
-        return Guards(openPaths: paths.open, cwdPaths: paths.cwd, watchmanPaths: paths.watchman,
-                      launchAgentStrings: agentStrings, holders: paths.holders)
+        return Guards(openPaths: counted.filter { $0.kind != .cwd && $0.process != "watchman" }.map(\.path),
+                      cwdPaths: counted.filter { $0.kind == .cwd }.map(\.path),
+                      watchmanPaths: counted.filter { $0.kind != .cwd && $0.process == "watchman" }.map(\.path),
+                      launchAgentStrings: agentStrings, holders: holders)
+    }
+
+    /// What `ps` says about a process.
+    struct ProcessFacts: Equatable {
+        var ppid: Int
+        var running: TimeInterval
+        var cpu: TimeInterval
+        var hasTerminal: Bool
+        var command: String
+    }
+
+    static var processes: () -> [Int: ProcessFacts]? = {
+        let r = Shell.run(["ps", "-axww", "-o", "pid=,ppid=,etime=,time=,tty=,command="], timeout: 30)
+        return r.ok ? parsePs(r.stdout) : nil
+    }
+
+    static func parsePs(_ output: String) -> [Int: ProcessFacts] {
+        var table: [Int: ProcessFacts] = [:]
+        for line in output.split(separator: "\n") {
+            let f = line.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true).map(String.init)
+            guard f.count == 6, let pid = Int(f[0]), let ppid = Int(f[1]),
+                  let running = duration(f[2]), let cpu = duration(f[3]) else { continue }
+            table[pid] = ProcessFacts(ppid: ppid, running: running, cpu: cpu, hasTerminal: f[4] != "??",
+                                       command: f[5].trimmingCharacters(in: .whitespaces))
+        }
+        return table
+    }
+
+    /// `ps` times: `[[dd-]hh:]mm:ss` with optional hundredths.
+    static func duration(_ text: String) -> TimeInterval? {
+        let dayParts = text.split(separator: "-")
+        let days = dayParts.count == 2 ? Double(dayParts[0]) : 0
+        let clock = dayParts.last!.split(separator: ":").map { Double($0) }
+        guard let days, !clock.isEmpty, clock.count <= 3, !clock.contains(nil) else { return nil }
+        return days * 86400 + clock.reduce(0.0) { $0 * 60 + $1! }
+    }
+
+    /// Pids of the user's launchd jobs: a job parented by launchd is supervised, not orphaned.
+    static var launchdJobs: () -> Set<Int> = {
+        Set(Shell.run(["launchctl", "list"], timeout: 30).stdout.split(separator: "\n")
+            .compactMap { $0.split(separator: "\t").first.flatMap { Int($0) } })
+    }
+
+    static func span(_ seconds: TimeInterval) -> String {
+        if seconds >= 86400 { return String(format: "%.1f days", seconds / 86400) }
+        if seconds >= 3600 { return String(format: "%.1f hours", seconds / 3600) }
+        let minutes = Int(seconds / 60)
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+
+    /// Daemons that never read their working directory, so a cwd hold by one guards nothing.
+    static func isDaemon(_ name: String, command: String) -> Bool {
+        ["adb", "watchman"].contains(name) || command.contains("GradleDaemon") || command.contains("KotlinCompileDaemon")
+    }
+
+    static func classify(_ holders: [Holder], processes: [Int: ProcessFacts], launchdJobs: Set<Int>,
+                         staleAfter: TimeInterval, exists: (String) -> Bool) -> [Holder] {
+        holders.map { h in
+            var h = h
+            guard let pid = h.pid else { return h }
+            let facts = processes[pid]
+            h.command = facts?.command
+            if !exists(h.path) {
+                h.standing = .deletedFile
+            } else if h.kind == .cwd && isDaemon(h.process, command: facts?.command ?? "") {
+                h.standing = .daemon
+            } else if let f = facts, f.ppid == 1, !launchdJobs.contains(pid), !f.hasTerminal,
+                      f.running >= staleAfter, f.cpu < max(1, f.running / 3600) {
+                h.standing = .stale
+                h.note = String(format: "orphaned, running %@, %.0f s of CPU", span(f.running), f.cpu)
+            }
+            return h
+        }
     }
 
     /// Splits `lsof -Fpcfn` output by descriptor and process: each `n` line names the file of the
@@ -89,14 +168,26 @@ public struct Guards {
     /// whose cwd is in it does not count: it is left in a deleted folder. With `allowingWatchman`,
     /// neither does the watchman daemon, which is told to drop its watch before removal.
     public func veto(_ path: String, allowingWorkingDirectories: Bool = false, allowingWatchman: Bool = false) -> String? {
-        if let hit = Self.first(at: path, in: openPaths) { return "in use (open: \(hit))" }
+        if let hit = Self.first(at: path, in: openPaths) { return "in use (open: \(hit))" + staleNote(hit, path) }
         if !allowingWatchman, let hit = watchmanHold(in: path) { return "in use (open: \(hit))" }
-        if !allowingWorkingDirectories, let hit = workingDirectory(in: path) { return "in use (working directory: \(hit))" }
+        if !allowingWorkingDirectories, let hit = workingDirectory(in: path) {
+            return "in use (working directory: \(hit))" + staleNote(hit, path)
+        }
         let prefix = path + "/"
         if let hit = launchAgentStrings.first(where: { $0.value == path || $0.value.contains(prefix) }) {
             return "referenced by LaunchAgent \(hit.plist)"
         }
         return nil
+    }
+
+    /// Names the holders of `hit` when every one of them is stale, and how to stop them.
+    func staleNote(_ hit: String, _ target: String) -> String {
+        let start = Self.lowerBound(hit, in: holderRecords.lazy.map(\.path))
+        let holding = holderRecords[start...].prefix { $0.path == hit }.filter { $0.standing != .deletedFile && $0.standing != .daemon }
+        guard !holding.isEmpty, holding.allSatisfy({ $0.standing == .stale }) else { return "" }
+        let names = Set(holding.map { "\($0.process) (pid \($0.pid ?? 0))" }).sorted().joined(separator: ", ")
+        return " by a stale process, \(names): \(holding[holding.startIndex].note ?? "orphaned and idle"); "
+            + "`janitor stop-holders \(target)` can stop it"
     }
 
     /// A process working directory at or under `path`.
@@ -170,11 +261,25 @@ public struct Holder: Codable, Equatable, Sendable {
         }
     }
 
+    /// How much a hold counts. Holds of a deleted file and a daemon's working directory never veto.
+    public enum Standing: String, Codable, Sendable {
+        /// The file was deleted while open; `lsof` still names it.
+        case deletedFile = "deleted-file"
+        /// A daemon that never uses its working directory.
+        case daemon
+        /// Its parent is gone, it has no terminal and no launchd job, and it has been idle for hours.
+        case stale
+    }
+
     public var path: String
     /// The command name, or the plist file name for a LaunchAgent.
     public var process: String
     public var pid: Int?
     public var kind: Kind
+    public var standing: Standing? = nil
+    /// The full command line.
+    public var command: String? = nil
+    public var note: String? = nil
 }
 
 /// The watchman daemon, asked to drop its watches on a folder about to go.

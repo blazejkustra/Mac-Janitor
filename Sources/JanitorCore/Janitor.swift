@@ -49,7 +49,7 @@ public enum Janitor {
         let started = Date()
         let freeBefore = freeDiskBytes()
         ScanProgress.step("Checking which files are in use")
-        let guards = try Guards.gather()
+        let guards = try Guards.gather(staleAfterHours: cfg.staleHolderHours)
         var skips: [Skip] = []
         var issues: [Issue] = []
 
@@ -145,7 +145,7 @@ public enum Janitor {
             log(line)
         }
         // Planning can take minutes (fetch, gh); look again at what is in use right before deleting.
-        let fresh = dryRun ? guards : try Guards.gather()
+        let fresh = dryRun ? guards : try Guards.gather(staleAfterHours: cfg.staleHolderHours)
         details?.guards = fresh
         func stillFree(_ a: Action, _ paths: String..., allowingIdleHolders: Bool = false) -> Bool {
             let vetoes = paths.lazy.compactMap {

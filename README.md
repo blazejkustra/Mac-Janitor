@@ -55,6 +55,7 @@ ln -s "/Applications/Mac Janitor.app/Contents/MacOS/MacJanitor" ~/.local/bin/jan
 | `janitor inspect <path>` | everything Mac Janitor knows about one path |
 | `janitor remove <path> --yes` | remove one item, only if a run would remove it now |
 | `janitor pin <path>` / `unpin <path>` | keep a path for good, or stop keeping it |
+| `janitor stop-holders <path> --pid <n>` | stop a stale process holding a path: orphaned, idle for 12 hours, no terminal, no launchd job |
 
 Each takes `--json`. To install the Claude Code skill that walks an agent through a review:
 
