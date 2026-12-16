@@ -32,6 +32,8 @@ extension ItemLabel {
             return ItemLabel(title: shorten(last(target)), context: [cacheRootName(root, home: home)])
         case .trash:
             return ItemLabel(title: last(target), context: ["Trash"])
+        case .temp:
+            return tempLabel(target)
         case .largeFile:
             return ItemLabel(title: last(target), context: [tilde(parent(target), home: home)])
         case .scratchpad where !last(parent(parent(target))).hasPrefix("claude-"):
@@ -50,6 +52,19 @@ extension ItemLabel {
         case .dockerImage:
             return dockerLabel(target)
         }
+    }
+
+    static func tempLabel(_ target: String) -> ItemLabel {
+        let name = last(target)
+        if name.hasPrefix(TempJanitor.simDevicePrefix) {
+            return ItemLabel(title: "Simulator \(name.dropFirst(TempJanitor.simDevicePrefix.count).prefix(8))",
+                             context: ["simulator temp folder"])
+        }
+        if parent(target).hasSuffix(".code_sign_clone") {
+            return ItemLabel(title: last(parent(target)).replacingOccurrences(of: ".code_sign_clone", with: ""),
+                             context: ["copy left by a closed browser"])
+        }
+        return ItemLabel(title: shorten(name), context: ["temp folder"])
     }
 
     /// Where a path sits relative to the checkout holding it.

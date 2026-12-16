@@ -70,8 +70,8 @@ disk space" or "check why X was not cleaned".
 ## What it removes
 
 Things a build, an install or a download makes again, once they have sat unused: old worktrees,
-their node_modules, build output in idle projects, unused caches, Docker images, Android emulators,
-agent scratch folders and old items in the Trash. Large forgotten files go to the Trash, and only when
+their node_modules, build output in idle projects, unused caches, test and browser leftovers in temp
+folders, Docker images, Android emulators, agent scratch folders and old items in the Trash. Large forgotten files go to the Trash, and only when
 you pick them.
 
 ## What it never removes
@@ -98,6 +98,7 @@ first.
 | Build output: `node_modules`, `.next` (beside `package.json`), `Pods` (beside a `Podfile`), Gradle `build`, `.gradle` and `.cxx`, Xcode `build` (beside a project), Cargo `target`, SwiftPM `.build` | it sits in a git checkout outside hidden folders (the folders in `projectRoots`, `~/.t3/projects` by default, are searched though hidden), and neither it nor that checkout changed for 5 days |
 | Xcode DerivedData anywhere those searches reach, such as a `-derivedDataPath` folder, found by the `info.plist` Xcode writes in it: its `Build`, `Index.noindex`, `ModuleCache.noindex` and other folders Xcode makes again (logs and test results stay) | nothing in it written and Xcode did not open it for 5 days, and no running `xcodebuild` builds into it |
 | Cache entries: each entry in `~/Library/Caches`, Xcode DerivedData and DeviceSupport, CoreSimulator caches, the pnpm store, Gradle caches, `~/.cache`, `~/.npm/_npx`, pub, bun and yarn caches, the `/var/folders` cache folder | nothing in it written or read for 7 days; `com.apple.*` entries are left to macOS |
+| Temp leftovers: entries in `$TMPDIR` (browser profiles such as `cdp*`, `playwright_*` and `com.google.Chrome.*` and test runner folders from 1 MB, anything else from 50 MB), Chromium code-sign clones in `/var/folders/.../X/*.code_sign_clone/`, and `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UDID>` folders whose simulator is in no device set | nothing in it written or read for 24 hours (a clone: an hour old), and no running process has it open, works in it or names it on its command line; `com.apple.*` entries, sockets and links stay |
 | Items in the Trash | trashed over 7 days ago |
 | Stale large files (over 0.5 GB) in the home folder, outside hidden folders, `~/Library` and packages; disk images and git packs are left alone | untouched (not even read) for 60 days. Only removed when picked in the applet, and then moved to the Trash |
 
