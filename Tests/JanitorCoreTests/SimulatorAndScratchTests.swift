@@ -40,6 +40,38 @@ final class WorkingDirectoryGuardTests: XCTestCase {
         XCTAssertEqual(both.idleHolders(in: "/wt"), "in use only as a shell's working directory and by watchman")
     }
 
+    func testAWatchNobodySubscribesToKeepsNothing() {
+        let g = Guards(openPaths: [], watchmanPaths: ["/app", "/served"], idleWatchmanRoots: ["/app", "/srv/old"],
+                       launchAgentStrings: [])
+        XCTAssertNil(g.veto("/app"))
+        XCTAssertNil(g.veto("/app/ios/Pods"))
+        XCTAssertEqual(g.veto("/served"), "in use (open: /served)")
+        XCTAssertEqual(g.idleWatches(in: "/app"), ["/app"])
+        XCTAssertEqual(g.idleWatches(in: "/app/ios/Pods"), [])
+        XCTAssertEqual(g.idleWatches(in: "/srv"), ["/srv/old"])
+    }
+
+    func testFoldersAboveOnlyIdleRootsKeepNothing() {
+        let holds = ["/u", "/u/dev", "/u/dev/app", "/u/dev/live", "/u/old", "/u/old/x", "/u/old/x/app2"]
+        XCTAssertEqual(Guards.subscribedHolds(holds, idleRoots: ["/u/dev/app", "/u/old/x/app2"]), ["/u", "/u/dev", "/u/dev/live"])
+    }
+
+    func testIdleRootsAreTheOnesWithoutSubscriptions() {
+        defer { Watchman.run = { Shell.run(["watchman", "--no-spawn"] + $0, timeout: 30) } }
+        Watchman.run = { args in
+            switch args {
+            case ["watch-list"]: return ShellResult(status: 0, stdout: #"{"roots": ["/app", "/metro"]}"#, stderr: "")
+            case ["debug-get-subscriptions", "/app"]: return ShellResult(status: 0, stdout: #"{"subscriptions": []}"#, stderr: "")
+            case ["debug-get-subscriptions", "/metro"]:
+                return ShellResult(status: 0, stdout: #"{"subscriptions": [{"name": "metro-files"}]}"#, stderr: "")
+            default: return ShellResult(status: 1, stdout: "", stderr: "unexpected")
+            }
+        }
+        XCTAssertEqual(Watchman.idleRoots(), ["/app"])
+        Watchman.run = { _ in ShellResult(status: 1, stdout: "", stderr: "not running") }
+        XCTAssertEqual(Watchman.idleRoots(), [])
+    }
+
     func testOpenFilesStillVetoWhenWatchmanIsAllowed() {
         let g = Guards(openPaths: ["/wt/metro.log"], watchmanPaths: ["/wt"], launchAgentStrings: [])
         XCTAssertEqual(g.veto("/wt", allowingWorkingDirectories: true, allowingWatchman: true), "in use (open: /wt/metro.log)")

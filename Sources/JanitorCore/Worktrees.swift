@@ -541,6 +541,8 @@ final class WorktreeJanitor {
                 skip(i, lost)
             } else if c.allowsIdleHolders, let holders = guards.idleHolders(in: c.action.target) {
                 candidates[i].action.reason += "; " + holders
+            } else if !guards.idleWatches(in: c.action.target).isEmpty {
+                candidates[i].action.reason += "; " + Guards.idleWatchNote
             }
         }
 

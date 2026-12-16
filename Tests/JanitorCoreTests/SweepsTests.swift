@@ -161,6 +161,32 @@ final class SweepsTests: XCTestCase {
         XCTAssertTrue(FS.exists(root + "/sdk/system-images/android-34/google_apis/arm64-v8a"))
     }
 
+    func testBuildOutputUnderAWatchNobodySubscribesToGoes() throws {
+        _ = try make("app/.git/HEAD", "ref: refs/heads/main")
+        _ = try make("app/ios/Podfile")
+        _ = try make("app/ios/Pods/Manifest.lock")
+        backdate(root + "/app", days: 20)
+        let scan = HomeScan.scan(root, skipping: [], largeFileBytes: nil)
+        func plan(_ guards: Guards) -> [Action] {
+            var skips: [Skip] = []
+            return BuildJanitor.plan(Config(), guards: guards, now: Date(), scan: scan, owner: { _ in nil }, skips: &skips)
+        }
+
+        let subscribed = Guards(openPaths: [], watchmanPaths: [root + "/app"], launchAgentStrings: [])
+        XCTAssertEqual(plan(subscribed).count, 0)
+        let idle = Guards(openPaths: [], watchmanPaths: [root + "/app"], idleWatchmanRoots: [root + "/app"], launchAgentStrings: [])
+        XCTAssertEqual(plan(idle).map(\.target), [root + "/app/ios/Pods"])
+    }
+
+    func testRemovingATargetDropsTheIdleWatchesInIt() throws {
+        defer { Watchman.run = { Shell.run(["watchman", "--no-spawn"] + $0, timeout: 30) } }
+        var calls: [[String]] = []
+        Watchman.run = { calls.append($0); return ShellResult(status: 0, stdout: "{}", stderr: "") }
+        let g = Guards(openPaths: [], idleWatchmanRoots: ["/a/app", "/a/app/sub", "/b"], launchAgentStrings: [])
+        g.dropIdleWatches(in: "/a/app")
+        XCTAssertEqual(calls, [["watch-del", "/a/app"], ["watch-del", "/a/app/sub"]])
+    }
+
     func testVetoFindsOpenFilesUnderAPathAmongSiblingsThatSortBetween() {
         let g = Guards(openPaths: ["/a/b-c/f", "/a/b.d", "/a/b/deep/f", "/z"], launchAgentStrings: [])
         XCTAssertEqual(g.veto("/a/b"), "in use (open: /a/b/deep/f)")

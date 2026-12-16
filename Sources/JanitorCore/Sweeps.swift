@@ -11,7 +11,8 @@ func planPath(_ category: Category, _ target: String, reason: String, cfg: Confi
         skips.append(Skip(category: category, target: target, reason: "\(reason), but \(veto)"))
         return nil
     }
-    return Action(category: category, target: target, reason: reason, bytes: bytes ?? measure(target), status: .planned)
+    let note = guards.idleWatches(in: target).isEmpty ? "" : "; " + Guards.idleWatchNote
+    return Action(category: category, target: target, reason: reason + note, bytes: bytes ?? measure(target), status: .planned)
 }
 
 /// A clean acts on what a preview measured; measuring again walks every file it is about to skip.
