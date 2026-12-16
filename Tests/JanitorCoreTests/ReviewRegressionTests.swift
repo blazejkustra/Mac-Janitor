@@ -422,7 +422,8 @@ final class ReviewRegressionTests: XCTestCase {
         let j = WorktreeJanitor(cfg: cfg(protecting: [sub, sup]), guards: try Guards.gather())
         XCTAssertEqual(j.plan().map(\.action.target), [clean])
         let reasons = Dictionary(uniqueKeysWithValues: j.skips.map { ($0.target, $0.reason) })
-        XCTAssertTrue(reasons[w]?.hasSuffix("but its submodule pkgs/s has work salvage cannot keep") == true, "\(j.skips)")
+        let wModule = try XCTUnwrap(WorktreeJanitor.gitdir(of: w)) + "/modules/pkgs/s"
+        XCTAssertTrue(reasons[w]?.hasSuffix("but its submodule repo \(wModule) holds commits no remote has") == true, "\(j.skips)")
         XCTAssertTrue(reasons[away]?.hasSuffix("but it contains the checkout \(away)/clone") == true, "\(j.skips)")
         XCTAssertTrue(reasons[away2]?.hasSuffix("but it contains the checkout \(away2)/linked") == true, "\(j.skips)")
         XCTAssertTrue(reasons[broken]?.contains("but git status failed") == true, "\(j.skips)")
@@ -431,6 +432,62 @@ final class ReviewRegressionTests: XCTestCase {
             let dir = try XCTUnwrap(WorktreeJanitor.gitdir(of: p)) + "/modules/pkgs/s"
             XCTAssertTrue(reasons[p]?.hasSuffix("but its submodule repo \(dir) holds commits no remote has") == true, "\(p): \(j.skips)")
         }
+    }
+
+    func testSubmodulesOnPushedCommitsGoAndSubmoduleWorkStays() throws {
+        let sub = try makeRepo("sub"), sup = try makeRepo("sup")
+        let git = ["git", "-c", "protocol.file.allow=always", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+        sh(git + ["submodule", "add", "-q", root + "/sub-origin.git", "pkgs/s"], cwd: sup)
+        sh(git + ["commit", "-q", "-m", "add pkgs/s"], cwd: sup)
+        sh(["git", "push", "-q", "origin", "main"], cwd: sup)
+        // Pushed after the main checkout's submodule repo was last fetched.
+        sh(git + ["commit", "-q", "--allow-empty", "-m", "two"], cwd: sub)
+        sh(["git", "push", "-q", "origin", "main"], cwd: sub)
+
+        let names = ["moved", "local", "unpushed", "tagged", "modified", "untracked", "emptied"]
+        let wt = Dictionary(uniqueKeysWithValues: names.map { ($0, sup + "-worktrees/" + $0) })
+        for p in wt.values {
+            sh(["git", "worktree", "add", "-q", "--detach", p, "origin/main"], cwd: sup)
+            sh(git + ["submodule", "update", "-q", "--init"], cwd: p)
+        }
+        func inSub(_ name: String, _ args: [String]) { sh(git + args, cwd: wt[name]! + "/pkgs/s") }
+        inSub("moved", ["checkout", "-q", "--detach", "origin/main"])
+        XCTAssertTrue(sh(["git", "status", "--porcelain=v2"], cwd: wt["moved"]!).contains(" SC.. "))
+        // Cloned from the main checkout's submodule, which never saw "two".
+        inSub("local", ["remote", "set-url", "origin", sup + "/pkgs/s"])
+        inSub("local", ["update-ref", "-d", "refs/remotes/origin/main"])
+        inSub("local", ["fetch", "-q", sub, "main"])
+        inSub("local", ["checkout", "-q", "--detach", "FETCH_HEAD"])
+        inSub("unpushed", ["commit", "-q", "--allow-empty", "-m", "local"])
+        let checkpoint = sh(git + ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "checkpoint"], cwd: wt["tagged"]! + "/pkgs/s")
+        inSub("tagged", ["update-ref", "refs/t3/checkpoints/1", checkpoint])
+        inSub("tagged", ["tag", "light", checkpoint])
+        inSub("tagged", ["tag", "-a", "-m", "note", "annotated", checkpoint])
+        try write(wt["modified"]! + "/pkgs/s/a.txt", "changed\n")
+        try write(wt["untracked"]! + "/pkgs/s/new.txt", "x")
+        inSub("emptied", ["rm", "-q", "-r", "."])
+        for p in wt.values { age(sup, p, days: 2) }
+
+        let j = WorktreeJanitor(cfg: cfg(protecting: [sub, sup]), guards: try Guards.gather())
+        let plan = j.plan()
+        XCTAssertEqual(Set(plan.map(\.action.target)), Set(["moved", "local", "tagged", "emptied"].map { wt[$0]! }), "\(j.skips)")
+        let reasons = Dictionary(uniqueKeysWithValues: j.skips.map { ($0.target, $0.reason) })
+        let module = try XCTUnwrap(WorktreeJanitor.gitdir(of: wt["unpushed"]!)) + "/modules/pkgs/s"
+        XCTAssertTrue(reasons[wt["unpushed"]!]?.hasSuffix("but its submodule repo \(module) holds commits no remote has") == true,
+                      "\(j.skips)")
+        for name in ["modified", "untracked"] {
+            XCTAssertTrue(reasons[wt[name]!]?.hasSuffix("but its submodule pkgs/s has work salvage cannot keep") == true,
+                          "\(name): \(j.skips)")
+        }
+
+        let done = j.execute(try XCTUnwrap(plan.first { $0.action.target == wt["tagged"]! }))
+        XCTAssertEqual(done.status, .removed, "\(done.error ?? "")")
+        let bundle = try XCTUnwrap(done.salvage?.components(separatedBy: ", ").first { $0.hasSuffix(".bundle") }, "\(done)")
+        let heads = sh(["git", "bundle", "list-heads", bundle], cwd: root)
+        for ref in ["refs/t3/checkpoints/1", "refs/tags/light", "refs/tags/annotated"] {
+            XCTAssertTrue(heads.contains(ref), heads)
+        }
+        XCTAssertFalse(heads.contains("refs/heads/"), heads)
     }
 
     func testALostWorktreeInASymlinkedWorktreeFolderStays() throws {

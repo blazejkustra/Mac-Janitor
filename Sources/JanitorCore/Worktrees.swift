@@ -609,25 +609,97 @@ final class WorktreeJanitor {
 
     func unsalvageable(_ path: String) -> String? {
         // A linked worktree's submodule repos live in its own git dir and go with it.
-        // `S<c><m><u>`: new commits, changes or untracked files.
         let status = git(["-c", "status.showUntrackedFiles=normal", "status", "--porcelain=v2", "--ignore-submodules=none"], cwd: path)
         guard status.ok else { return "git status failed: \(status.stderr)" }
         let busy = status.stdout.split(separator: "\n").compactMap { line -> String? in
             let f = line.split(separator: " ", maxSplits: 8)
-            guard f.count == 9, f[0] == "1" || f[0] == "2", f[2].hasPrefix("S"), f[2] != "S..." else { return nil }
-            return String(f[8])
+            guard f.count == 9, f[0] == "1" || f[0] == "2", f[2].hasPrefix("S") else { return nil }
+            let renamed = f[0] == "2"
+            return submoduleHoldsWork(f[2], at: renamed ? nil : path + "/" + f[8]) ? String(f[8]) : nil
         }
         if let sub = busy.first { return "its submodule \(sub) has work salvage cannot keep" }
         // Commits on a branch or stash, or left behind by `submodule update` (the reflog), show in no status.
-        for dir in Self.gitdir(of: path).map(Self.submoduleGitDirs) ?? [] {
-            let r = Shell.run(["git", "--git-dir=\(dir)", "rev-list", "-n1", "--all", "--reflog", "--not", "--remotes"])
-            if !r.ok || !r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "its submodule repo \(dir) holds commits no remote has"
+        if let gitdir = Self.gitdir(of: path) {
+            for dir in Self.submoduleGitDirs(gitdir) {
+                let tips = Shell.run(["git", "--git-dir=\(dir)", "rev-list", "--no-walk", "HEAD", "--branches", "--reflog", "--glob=refs/stash"])
+                let lost = tips.ok ? unreached(Self.lines(tips.stdout), in: freshClone(of: dir, gitdir: gitdir)) : nil
+                if lost?.isEmpty != true { return "its submodule repo \(dir) holds commits no remote has" }
             }
         }
         guard let u = untracked(path) else { return "git ls-files failed" }
         guard u.bytes > Self.salvageCap else { return nil }
         return "its \(u.files.count) untracked files (\(u.bytes / 1_000_000) MB) are too big to salvage"
+    }
+
+    static func lines(_ text: String) -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// `state` is porcelain v2's `S<c><m><u>`. A new commit (`c`) is for the commit check to judge.
+    /// Tracked changes that only delete committed files (a half-removed checkout) lose nothing,
+    /// since that check also covers the submodule's HEAD. `sub` is nil when its path is unknown.
+    func submoduleHoldsWork(_ state: Substring, at sub: String?) -> Bool {
+        let flags = Array(state)
+        guard flags.count == 4 else { return true }
+        if flags[3] == "U" { return true }
+        guard flags[2] == "M" else { return false }
+        guard let sub else { return true }
+        return !(git(["diff", "--quiet", "--cached", "--diff-filter=d", "HEAD"], cwd: sub).ok
+            && git(["diff", "--quiet", "--diff-filter=d"], cwd: sub).ok)
+    }
+
+    /// Module repos fetched this run, and whether the fetch worked.
+    var fetchedClones: [String: Bool] = [:]
+
+    /// The clone whose remote-tracking refs judge a worktree's submodule repo, fetched once a run:
+    /// the main checkout's copy when it has one, since a worktree's own copy may be cloned
+    /// from a local path or never fetched. Nil when the fetch failed.
+    func freshClone(of module: String, gitdir: String) -> String? {
+        let common = ((gitdir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+        let main = common + "/modules" + module.dropFirst((gitdir + "/modules").count)
+        let clone = Self.isWorktreeGitdir(gitdir) && FS.isDirectory(main + "/objects") ? main : module
+        if fetchedClones[clone] == nil {
+            let fetch = Shell.run(["git", "--git-dir=\(clone)", "fetch", "origin", "--prune", "--quiet"], timeout: 120)
+            if !fetch.ok {
+                issues.append(Issue(.worktree, "git fetch failed in \(clone), so worktrees with its submodule stay: \(fetch.stderr)"))
+            }
+            fetchedClones[clone] = fetch.ok
+        }
+        return fetchedClones[clone] == true ? clone : nil
+    }
+
+    /// The commits among `tips` that no remote-tracking ref of `clone` holds, or nil if git fails.
+    func unreached(_ tips: [String], in clone: String?) -> Set<String>? {
+        guard let clone else { return Set(tips) }
+        guard !tips.isEmpty else { return [] }
+        let present = Shell.run(["git", "--git-dir=\(clone)", "rev-list", "--no-walk", "--ignore-missing"] + tips)
+        guard present.ok else { return nil }
+        let found = Self.lines(present.stdout)
+        let missing = Set(tips).subtracting(found)
+        guard !found.isEmpty else { return missing }
+        let unpushed = Shell.run(["git", "--git-dir=\(clone)", "rev-list"] + found + ["--not", "--remotes"])
+        guard unpushed.ok else { return nil }
+        return missing.union(Set(tips).intersection(Self.lines(unpushed.stdout)))
+    }
+
+    /// Bundles the refs of a submodule repo that hold commits no remote has, such as tags or
+    /// T3 Code checkpoints. Only valid after `unsalvageable` passed, which keeps any branch,
+    /// stash or reflog that has some.
+    func bundleUnpushedRefs(_ module: String, gitdir: String, to file: String) throws -> String? {
+        let format = "%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)"
+        let list = Shell.run(["git", "--git-dir=\(module)", "for-each-ref", "--format=\(format)"])
+        guard list.ok else { throw JanitorError("git for-each-ref failed in \(module): \(list.stderr)") }
+        let refs = Self.lines(list.stdout).map { $0.split(separator: " ", maxSplits: 1).map(String.init) }
+            .filter { $0.count == 2 && !$0[1].hasPrefix("refs/remotes/") }
+        guard let lost = unreached(refs.map { $0[0] }, in: freshClone(of: module, gitdir: gitdir)) else {
+            throw JanitorError("could not check \(module) against its remote")
+        }
+        let names = refs.filter { lost.contains($0[0]) }.map { $0[1] }
+        guard !names.isEmpty else { return nil }
+        let bundle = Shell.run(["git", "--git-dir=\(module)", "bundle", "create", "--quiet", file] + names + ["--not", "--remotes"],
+                               timeout: 600)
+        guard bundle.ok else { throw JanitorError("git bundle failed in \(module): \(bundle.stderr)") }
+        return file
     }
 
     func execute(_ c: Candidate) -> Action {
@@ -711,6 +783,14 @@ final class WorktreeJanitor {
             try? FileManager.default.removeItem(atPath: list)
             guard tar.ok else { throw JanitorError("tar of untracked files failed: \(tar.stderr)") }
             kept.append(tgz)
+        }
+        if let gitdir = Self.gitdir(of: path) {
+            for module in Self.submoduleGitDirs(gitdir) {
+                let label = module.dropFirst((gitdir + "/modules/").count).replacingOccurrences(of: "/", with: "-")
+                if let bundle = try bundleUnpushedRefs(module, gitdir: gitdir, to: "\(dir)/\(name)-\(stamp)-\(label).bundle") {
+                    kept.append(bundle)
+                }
+            }
         }
         return kept.isEmpty ? nil : kept.joined(separator: ", ")
     }
