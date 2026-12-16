@@ -253,16 +253,65 @@ enum ScratchpadJanitor {
         if case .failure(let error) = threads {
             issues.append(Issue(.scratchpad, "\(error); thread scratch folders are kept until T3 can be read"))
         }
-        return (sessions + threadFolders).compactMap { dir -> Action? in
+        return (sessions + threadFolders).flatMap { dir -> [Action] in
             let newest = FS.newestMTime(dir, newerThan: cutoff) ?? .distantPast
-            guard newest <= cutoff else { return nil }
+            let workspace = threadFolders.contains(dir) ? dir : dir + "/scratchpad"
+            guard newest <= cutoff else {
+                return trim(workspace, session: dir, cfg: cfg, guards: guards, now: now, skips: &skips)
+            }
             let reason = "untouched for \(days(newest, now)) days"
             if let veto = t3Veto(dir, threads: threads, isThreadFolder: threadFolders.contains(dir)) {
                 skips.append(Skip(category: .scratchpad, target: dir, reason: "\(reason), but \(veto)"))
-                return nil
+                return trim(workspace, session: dir, cfg: cfg, guards: guards, now: now, skips: &skips)
             }
-            return planPath(.scratchpad, dir, reason: reason, cfg: cfg, guards: guards, skips: &skips)
+            return planPath(.scratchpad, dir, reason: reason, cfg: cfg, guards: guards, skips: &skips).map { [$0] } ?? []
         }
+    }
+
+    /// A live session over its budget loses what sat untouched in `workspace`, oldest first, until it
+    /// fits. In a git checkout only its build output goes; the commits may exist nowhere else.
+    static func trim(_ workspace: String, session: String, cfg: Config, guards: Guards, now: Date,
+                     skips: inout [Skip]) -> [Action] {
+        let budget = Int64(cfg.scratchSessionBudgetGB * 1e9)
+        var size = FS.allocatedSize(session)
+        guard size > budget else { return [] }
+        let cutoff = now.addingTimeInterval(-cfg.scratchSubfolderIdleHours * 3600)
+        let idle = subfolders(workspace).flatMap(removableParts).compactMap { path -> (path: String, newest: Date, bytes: Int64)? in
+            guard let newest = FS.newestMTime(path, newerThan: cutoff), newest <= cutoff else { return nil }
+            let bytes = FS.allocatedSize(path)
+            return bytes >= minimumPart ? (path, newest, bytes) : nil
+        }
+        let usage = "\(bytes(size)) of its \(bytes(budget)) budget"
+        var actions: [Action] = []
+        for part in idle.sorted(by: { $0.newest < $1.newest }) where size > budget {
+            let hours = Int(now.timeIntervalSince(part.newest) / 3600)
+            let reason = "untouched for \(hours) hours in a live session using \(usage)"
+            guard let a = planPath(.scratchpad, part.path, reason: reason, cfg: cfg, guards: guards, skips: &skips) else { continue }
+            actions.append(a)
+            size -= part.bytes
+        }
+        return actions
+    }
+
+    /// Smaller folders are not worth a line in the list.
+    static var minimumPart: Int64 = 10_000_000
+
+    static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+    /// The folder itself, or the build output in it when it holds a git checkout.
+    static func removableParts(_ folder: String) -> [String] {
+        guard containsCheckout(folder) else { return [folder] }
+        return HomeScan.scan(folder, skipping: [], largeFileBytes: nil).artifacts.map(\.path)
+    }
+
+    static func containsCheckout(_ folder: String) -> Bool {
+        var found = FS.exists(folder + "/.git")
+        FS.walk(folder) { _, name, _, stop in
+            if name == ".git" { found = true }
+            stop = found
+            return !found
+        }
+        return found
     }
 
     /// Why T3 may still need `dir`, or nil.
@@ -282,7 +331,8 @@ enum ScratchpadJanitor {
         let done = removePath(a)
         let parent = (a.target as NSString).deletingLastPathComponent
         // Drop a Claude Code project folder once its last session is gone; rmdir refuses a non-empty one.
-        if done.status == .removed && !cfg.scratchRoots.contains(parent) { rmdir(parent) }
+        let project = [cfg.scratchpadRoot, FS.canonical(cfg.scratchpadRoot)].contains((parent as NSString).deletingLastPathComponent)
+        if done.status == .removed && project { rmdir(parent) }
         return done
     }
 }
