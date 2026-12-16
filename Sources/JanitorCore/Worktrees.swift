@@ -653,24 +653,34 @@ final class WorktreeJanitor {
 
     /// The clone whose remote-tracking refs judge a worktree's submodule repo, fetched once a run:
     /// the main checkout's copy when it has one, since a worktree's own copy may be cloned
-    /// from a local path or never fetched. Nil when the fetch failed.
-    func freshClone(of module: String, gitdir: String) -> String? {
+    /// from a local path or never fetched. When the fetch fails, the worktree's own stale refs.
+    func freshClone(of module: String, gitdir: String) -> String {
         let common = ((gitdir as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
         let main = common + "/modules" + module.dropFirst((gitdir + "/modules").count)
         let clone = Self.isWorktreeGitdir(gitdir) && FS.isDirectory(main + "/objects") ? main : module
         if fetchedClones[clone] == nil {
-            let fetch = Shell.run(["git", "--git-dir=\(clone)", "fetch", "origin", "--prune", "--quiet"], timeout: 120)
+            let fetch = fetchOrigin(clone)
             if !fetch.ok {
-                issues.append(Issue(.worktree, "git fetch failed in \(clone), so worktrees with its submodule stay: \(fetch.stderr)"))
+                issues.append(Issue(.worktree, "git fetch failed in \(clone), submodule checks use stale refs: \(fetch.stderr)"))
             }
             fetchedClones[clone] = fetch.ok
         }
-        return fetchedClones[clone] == true ? clone : nil
+        return fetchedClones[clone] == true ? clone : module
+    }
+
+    /// `.gitmodules` often names GitHub over SSH while the Mac only has gh's HTTPS credentials.
+    func fetchOrigin(_ clone: String) -> ShellResult {
+        let fetch = ["fetch", "origin", "--prune", "--quiet"]
+        let first = Shell.run(["git", "--git-dir=\(clone)"] + fetch, timeout: 120)
+        let url = Shell.run(["git", "--git-dir=\(clone)", "remote", "get-url", "origin"]).stdout
+        guard !first.ok, url.hasPrefix("git@github.com:") || url.hasPrefix("ssh://git@github.com/") else { return first }
+        let https = ["-c", "url.https://github.com/.insteadOf=git@github.com:",
+                     "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/"]
+        return Shell.run(["git", "--git-dir=\(clone)"] + https + fetch, timeout: 120)
     }
 
     /// The commits among `tips` that no remote-tracking ref of `clone` holds, or nil if git fails.
-    func unreached(_ tips: [String], in clone: String?) -> Set<String>? {
-        guard let clone else { return Set(tips) }
+    func unreached(_ tips: [String], in clone: String) -> Set<String>? {
         guard !tips.isEmpty else { return [] }
         let present = Shell.run(["git", "--git-dir=\(clone)", "rev-list", "--no-walk", "--ignore-missing"] + tips)
         guard present.ok else { return nil }
