@@ -93,6 +93,9 @@ first.
 | Android system images | no AVD uses them and no emulator read them for 7 days |
 | Build output: `node_modules`, `.next` (beside `package.json`), `Pods` (beside a `Podfile`), Gradle `build`, `.gradle` and `.cxx`, Xcode `build` (beside a project), Cargo `target`, SwiftPM `.build` | it sits in a git checkout outside hidden folders, and neither it nor that checkout changed for 5 days |
 | Cache entries: each entry in `~/Library/Caches`, Xcode DerivedData and DeviceSupport, CoreSimulator caches, the pnpm store, Gradle caches, `~/.cache`, `~/.npm/_npx`, pub, bun and yarn caches, the `/var/folders` cache folder | nothing in it written or read for 7 days; `com.apple.*` entries are left to macOS |
+| Entries of shared caches some build uses every day: clang and Xcode module caches, CocoaPods pods, SwiftPM repositories and artifacts | that entry unused for 30 days (`sharedCacheIdleDays`) |
+| Playwright browsers in `~/Library/Caches/ms-playwright` | no live Playwright install (`.links`) names them, Playwright's own rule, and unused for a day |
+| npm, pnpm, uv and Homebrew caches still in use | cleaned once a week by the tool itself (`npm cache verify`, `pnpm store prune`, `uv cache prune`, `brew cleanup --prune=30`), never while that tool runs; the whole cache goes once unused for 7 days |
 | Items in the Trash | trashed over 7 days ago |
 | Stale large files (over 0.5 GB) in the home folder, outside hidden folders, `~/Library` and packages; disk images and git packs are left alone | untouched (not even read) for 60 days. Only removed when picked in the applet, and then moved to the Trash |
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// Plans removing `target`, or records why not: it is kept, or it or `container` is in use.
 func planPath(_ category: Category, _ target: String, reason: String, cfg: Config, guards: Guards,
-              container: String? = nil, skips: inout [Skip]) -> Action? {
+              container: String? = nil, bytes: Int64? = nil, skips: inout [Skip]) -> Action? {
     if cfg.isKept(target) {
         skips.append(Skip(category: category, target: target, reason: "kept", kept: true, bytes: measure(target)))
         return nil
@@ -11,7 +11,7 @@ func planPath(_ category: Category, _ target: String, reason: String, cfg: Confi
         skips.append(Skip(category: category, target: target, reason: "\(reason), but \(veto)"))
         return nil
     }
-    return Action(category: category, target: target, reason: reason, bytes: measure(target), status: .planned)
+    return Action(category: category, target: target, reason: reason, bytes: bytes ?? measure(target), status: .planned)
 }
 
 /// A clean acts on what a preview measured; measuring again walks every file it is about to skip.
@@ -67,10 +67,7 @@ enum CacheJanitor {
             ".android/cache",
         ].map { home + "/" + $0 }
         // The per-user cache folder under /var/folders.
-        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-        if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
-            roots.append(FS.normalize(String(cString: buf)))
-        }
+        if let dir = FS.darwinDir(_CS_DARWIN_USER_CACHE_DIR) { roots.append(dir) }
         return roots
     }
 
