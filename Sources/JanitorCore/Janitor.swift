@@ -140,21 +140,26 @@ public enum Janitor {
             skips.append(Skip(category: a.category, target: a.target, reason: "\(a.reason), but \(veto)"))
             return false
         }
+        func remove(_ a: Action, _ execute: (Action) -> Action) -> Action {
+            guard !dryRun else { return a }
+            fresh.dropIdleWatches(in: a.target)
+            return execute(a)
+        }
         for c in worktrees {
             guard wanted(c.action) && stillFree(c.action, c.action.target, c.checkout,
                                                 allowingIdleHolders: c.allowsIdleHolders) else {
                 wt.stayed.append(c.action.target)
                 continue
             }
-            record(dryRun ? c.action : wt.execute(c))
+            record(remove(c.action) { _ in wt.execute(c) })
         }
-        for a in scratch where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : ScratchpadJanitor.execute(a, cfg)) }
+        for a in scratch where wanted(a) && stillFree(a, a.target) { record(remove(a) { ScratchpadJanitor.execute($0, cfg) }) }
         for a in avds where wanted(a) && stillFree(a, AVDJanitor.directory(of: a, cfg)) {
             record(dryRun ? a : AVDJanitor.execute(a, cfg))
         }
         for a in sims where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : SimulatorJanitor.execute(a)) }
         for a in images where wanted(a) { record(dryRun ? a : DockerJanitor.execute(a)) }
-        for a in builds + caches + trash where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : removePath(a)) }
+        for a in builds + caches + trash where wanted(a) && stillFree(a, a.target) { record(remove(a, removePath)) }
         for a in large where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : LargeFileJanitor.execute(a)) }
         if !dryRun && only == nil { pruneSalvage(cfg, now: started, log: log) }
         for s in skips { log("skip \(s.category.rawValue) \(s.target): \(s.reason)") }

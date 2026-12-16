@@ -7,17 +7,21 @@ public struct Guards {
     var openPaths: [String]
     /// Working directories of processes, sorted like `openPaths`.
     var cwdPaths: [String]
-    /// What the watchman daemon holds open, sorted like `openPaths`. It keeps every root it ever watched.
+    /// What the watchman daemon holds open for roots someone subscribes to, sorted like `openPaths`.
     var watchmanPaths: [String]
+    /// Roots watchman watches with no subscriber. It keeps every root it ever watched, long after
+    /// the Metro or Jest that asked for it quit, so these keep nothing in use.
+    var idleWatchmanRoots: [String]
     var launchAgentStrings: [(plist: String, value: String)]
     /// Who holds each path, sorted by path like `openPaths`.
     var holderRecords: [Holder]
 
-    init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [],
+    init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [], idleWatchmanRoots: [String] = [],
          launchAgentStrings: [(plist: String, value: String)], holders: [Holder] = []) {
         self.openPaths = Set(openPaths).sorted()
         self.cwdPaths = Set(cwdPaths).sorted()
-        self.watchmanPaths = Set(watchmanPaths).sorted()
+        self.watchmanPaths = Self.subscribedHolds(watchmanPaths, idleRoots: idleWatchmanRoots)
+        self.idleWatchmanRoots = idleWatchmanRoots.sorted()
         self.launchAgentStrings = launchAgentStrings
         self.holderRecords = holders.sorted { $0.path < $1.path }
     }
@@ -44,7 +48,16 @@ public struct Guards {
             for s in strings(in: plist) { agentStrings.append((name, s)) }
         }
         return Guards(openPaths: paths.open, cwdPaths: paths.cwd, watchmanPaths: paths.watchman,
+                      idleWatchmanRoots: paths.watchman.isEmpty ? [] : Watchman.idleRoots(),
                       launchAgentStrings: agentStrings, holders: paths.holders)
+    }
+
+    /// Watchman holds each root and every folder above it. Those in or above idle roots only keep nothing.
+    static func subscribedHolds(_ holds: [String], idleRoots: [String]) -> [String] {
+        func under(_ path: String, _ dir: String) -> Bool { path.hasPrefix(dir + "/") }
+        let outsideIdle = Set(holds).filter { hold in !idleRoots.contains { hold == $0 || under(hold, $0) } }
+        let subscribed = outsideIdle.filter { hold in !idleRoots.contains { under($0, hold) } }
+        return outsideIdle.filter { hold in subscribed.contains(hold) || subscribed.contains { under($0, hold) } }.sorted()
     }
 
     /// Splits `lsof -Fpcfn` output by descriptor and process: each `n` line names the file of the
@@ -102,8 +115,20 @@ public struct Guards {
     /// A process working directory at or under `path`.
     public func workingDirectory(in path: String) -> String? { Self.first(at: path, in: cwdPaths) }
 
-    /// A path at or under `path` that the watchman daemon holds open.
+    /// A path at or under `path` that the watchman daemon holds open for a subscribed root.
     public func watchmanHold(in path: String) -> String? { Self.first(at: path, in: watchmanPaths) }
+
+    /// Idle watchman roots at or under `path`, which go with it.
+    public func idleWatches(in path: String) -> [String] {
+        idleWatchmanRoots.filter { $0 == path || $0.hasPrefix(path + "/") }
+    }
+
+    static let idleWatchNote = "watchman watches it with no subscriber, so that watch is dropped first"
+
+    /// Has watchman drop its idle watches on `path` before it is removed.
+    func dropIdleWatches(in path: String) {
+        for root in idleWatches(in: path) { Watchman.run(["watch-del", root]) }
+    }
 
     /// What `veto` let through for a merged, idle worktree, or nil when nothing holds it.
     public func idleHolders(in path: String) -> String? {
@@ -183,6 +208,15 @@ enum Watchman {
         let r = run(["watch-list"])
         guard r.ok, let list = try? JSONDecoder().decode(WatchList.self, from: Data(r.stdout.utf8)) else { return [] }
         return list.roots
+    }
+
+    /// Roots with no subscription; empty when watchman is missing, not running or fails.
+    static func idleRoots() -> [String] {
+        roots().filter { root in
+            let r = run(["debug-get-subscriptions", root])
+            let reply = r.ok ? try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any] : nil
+            return (reply?["subscriptions"] as? [Any])?.isEmpty == true
+        }
     }
 
     static func unwatch(_ path: String) {
