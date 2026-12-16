@@ -95,6 +95,8 @@ public enum AgentCLI {
         var category: JanitorCore.Category
         var bytes: Int64
         var reason: String
+        /// The tool's own cleanup a run uses on this path, in place of removing it.
+        var command: [String]?
     }
 
     struct PlanOutput: Encodable {
@@ -104,7 +106,8 @@ public enum AgentCLI {
 
     static func planOutput(_ cfg: Config) throws -> PlanOutput {
         let (report, _) = try preview(cfg)
-        let items = report.actions.map { PlanItem(path: location($0, cfg), category: $0.category, bytes: $0.bytes, reason: $0.reason) }
+        let items = report.actions.map { PlanItem(path: location($0, cfg), category: $0.category, bytes: $0.bytes,
+                                                reason: $0.reason, command: $0.command) }
         return PlanOutput(items: items, issues: report.issues)
     }
 
