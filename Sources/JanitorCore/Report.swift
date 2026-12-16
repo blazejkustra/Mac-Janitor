@@ -9,6 +9,7 @@ public enum Category: String, Codable, CaseIterable, Sendable {
     case scratchpad
     case build
     case cache
+    case temp
     case trash
     /// Never removed by a run without `only`: the user picks them in the applet.
     case largeFile = "large-file"
