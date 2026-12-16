@@ -40,6 +40,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var avdHome = Paths.home.appendingPathComponent(".android/avd").path
     public var androidSDK = Paths.home.appendingPathComponent("Library/Android/sdk").path
     public var trashDir = Paths.home.appendingPathComponent(".Trash").path
+    /// Searched for build output like the home folder, though hidden: where agents keep checkouts.
+    public var projectRoots = [Paths.home.appendingPathComponent(".t3/projects").path]
     /// Each entry directly inside one of these is a cache entry.
     public var cacheRoots = CacheJanitor.defaultRoots
     /// Where uncommitted work from removed worktrees is kept.
