@@ -30,6 +30,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var buildIdleDays = 5.0
     /// A cache entry goes once nothing in it was written or read for this long.
     public var cacheIdleDays = 7.0
+    /// A temp folder entry goes once nothing in it was written or read for this long.
+    public var tempIdleHours = 24.0
     public var trashIdleDays = 7.0
     public var largeFileIdleDays = 60.0
     public var largeFileMinGB = 0.5

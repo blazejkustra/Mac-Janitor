@@ -69,6 +69,7 @@ extension JanitorCore.Category {
         case .scratchpad: return "Agent scratch files"
         case .build: return "Build output"
         case .cache: return "Caches"
+        case .temp: return "Temporary files"
         case .trash: return "Trash"
         case .largeFile: return "Large forgotten files"
         }
@@ -85,6 +86,7 @@ extension JanitorCore.Category {
         case .scratchpad: return "Old agent session folders"
         case .build: return "Compiled files in idle projects"
         case .cache: return "Data nothing has read lately"
+        case .temp: return "Test and browser leftovers"
         case .trash: return "Items trashed a while ago"
         case .largeFile: return "Big files unopened for months"
         }
@@ -116,6 +118,10 @@ extension JanitorCore.Category {
         case .cache:
             return "Cache entries nothing wrote or read for \(days(c.cacheIdleDays)). Apps and tools rebuild them. "
                 + "macOS's own caches are left alone."
+        case .temp:
+            return "What tests, browsers and simulators left in temp folders, untouched for "
+                + "\(Format.number(c.tempIdleHours)) hours, plus copies of Chrome a crashed browser left behind. "
+                + "macOS only empties these folders when it restarts."
         case .trash:
             return "Items that have been in the Trash for over \(days(c.trashIdleDays))."
         case .largeFile:
@@ -136,6 +142,7 @@ extension JanitorCore.Category {
         case .scratchpad: return "note.text"
         case .build: return "hammer"
         case .cache: return "archivebox"
+        case .temp: return "hourglass"
         case .trash: return "trash"
         case .largeFile: return "doc.badge.clock"
         }

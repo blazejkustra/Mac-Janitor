@@ -114,6 +114,13 @@ public enum FS {
         return total
     }
 
+    /// A per-user folder under /var/folders, such as `_CS_DARWIN_USER_TEMP_DIR`.
+    static func darwinDir(_ name: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(name, &buf, buf.count) > 0 else { return nil }
+        return normalize(String(cString: buf))
+    }
+
     /// Resolves `.` and `..` without touching the disk. Unlike
     /// `NSString.standardizingPath` it keeps `/private`, which that strips from `/private/tmp`.
     public static func normalize(_ path: String) -> String {

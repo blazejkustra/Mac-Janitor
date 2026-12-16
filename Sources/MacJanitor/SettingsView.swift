@@ -384,6 +384,7 @@ struct Threshold {
         case .scratchpad: return [Threshold(title: "Untouched for", key: \.scratchpadIdleDays)]
         case .build: return [Threshold(title: "Project unchanged for", key: \.buildIdleDays)]
         case .cache: return [Threshold(title: "Unused for", key: \.cacheIdleDays)]
+        case .temp: return [Threshold(title: "Untouched for", key: \.tempIdleHours, range: 1...336, unit: "hours")]
         case .trash: return [Threshold(title: "In the Trash for", key: \.trashIdleDays)]
         case .largeFile:
             return [Threshold(title: "Bigger than", key: \.largeFileMinGB, range: 0.5...100, step: 0.5, unit: "GB"),
