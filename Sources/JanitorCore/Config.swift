@@ -26,6 +26,10 @@ public struct Config: Codable, Equatable, Sendable {
     public var avdUnusedDays = 7.0
     public var simulatorUnusedDays = 7.0
     public var scratchpadIdleDays = 3.0
+    /// A live scratch session larger than this loses sub-folders untouched for `scratchSubfolderIdleHours`,
+    /// oldest first, until it fits.
+    public var scratchSessionBudgetGB = 10.0
+    public var scratchSubfolderIdleHours = 6.0
     /// Build output goes once neither it nor its project changed for this long.
     public var buildIdleDays = 5.0
     /// A cache entry goes once nothing in it was written or read for this long.
