@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Debug builds only: with MACJANITOR_CAPTURE_DIR set, SIGUSR1 runs the commands in
 /// `<dir>/cmd` (one per line) so the live UI can be driven and captured without
-/// Screen Recording access: `open-panel`, `select <category>`, `back`, `confirm`,
+/// Screen Recording access: `open-panel`, `select <category>`, `back`, `confirm`, `kept`,
 /// `onboarding <step>`, `settings`, `update <version>` (an empty version clears it), `capture <name>`.
 @MainActor
 enum DebugCapture {
@@ -35,6 +35,7 @@ enum DebugCapture {
         case "select": store?.selected = JanitorCore.Category(rawValue: argument)
         case "back": store?.selected = nil
         case "confirm": store?.confirmingClean = argument != "off"
+        case "kept": store?.showingKept = argument != "off"
         case "onboarding": Windows.shared.showOnboarding(step: step(argument))
         case "settings": Windows.shared.showSettings()
         case "update": Updates.shared.reminder.version = argument.isEmpty ? nil : argument

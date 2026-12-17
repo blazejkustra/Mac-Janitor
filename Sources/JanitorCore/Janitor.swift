@@ -162,6 +162,7 @@ public enum Janitor {
 
         // Nobody waits on a scheduled run, so it frees the space before measuring it.
         if !dryRun && !FS.deferRemoval { purgeLeftovers(log: log) }
+        if dryRun { skips = skips.map { measured($0, cfg) } }
         let report = Report(startedAt: started, finishedAt: Date(), dryRun: dryRun,
                             freeBytesBefore: freeBefore, freeBytesAfter: freeDiskBytes(),
                             actions: actions, skips: skips, issues: issues,
@@ -169,6 +170,15 @@ public enum Janitor {
         if !dryRun { try recordRun(report) }
         if !dryRun && FS.deferRemoval { purgeInBackground() }
         return report
+    }
+
+    /// A vetoed item is planned no further, so a preview measures it here for the kept total.
+    static func measured(_ s: Skip, _ cfg: Config) -> Skip {
+        let item = Action(category: s.category, target: s.target, reason: s.reason, bytes: 0, status: .planned)
+        guard s.bytes == 0, let path = Revalidation.location(of: item, cfg) else { return s }
+        var sized = s
+        sized.bytes = measure(path)
+        return sized
     }
 
     /// What a run gathered on the way besides its report, for the agent commands.
