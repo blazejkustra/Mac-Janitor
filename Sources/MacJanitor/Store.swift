@@ -77,6 +77,8 @@ final class Store: ObservableObject {
     @Published private(set) var scan: ScanState?
     /// The category whose items the panel shows instead of the overview.
     @Published var selected: JanitorCore.Category?
+    /// The panel shows what runs keep, grouped by cause, instead of the overview.
+    @Published var showingKept = false
     @Published var confirmingClean = false
     @Published var hoveredItem: String?
 
@@ -139,6 +141,7 @@ final class Store: ObservableObject {
                 guard let self else { return }
                 self.refresh()
                 self.refreshIfDue(.timer)
+                self.checkLowDisk()
             }
         }
         let center = NotificationCenter.default
@@ -194,12 +197,7 @@ final class Store: ObservableObject {
             items.append(Item(id: a.id, target: a.target, name: label.title, bytes: a.bytes,
                               kind: kind, detail: a.error ?? a.reason, label: label))
         }
-        for s in preview.skips where s.category == c {
-            let kind: Item.Kind = !s.kept ? .guarded : config.isKept(s.target) ? .kept : .pending
-            let label = ItemLabel.describe(s.target, c)
-            items.append(Item(id: s.id, target: s.target, name: label.title, bytes: s.bytes,
-                              kind: kind, detail: s.reason, label: label))
-        }
+        items += preview.skips.filter { $0.category == c }.map(item)
         func rank(_ k: Item.Kind) -> Int {
             switch k {
             case .failed: return 0
@@ -211,6 +209,21 @@ final class Store: ObservableObject {
         }
         return items.sorted { (rank($0.kind), -$0.bytes, $0.name) < (rank($1.kind), -$1.bytes, $1.name) }
     }
+
+    func item(_ s: Skip) -> Item {
+        let kind: Item.Kind = !s.kept ? .guarded : config.isKept(s.target) ? .kept : .pending
+        let label = ItemLabel.describe(s.target, s.category)
+        return Item(id: s.id, target: s.target, name: label.title, bytes: s.bytes, kind: kind, detail: s.reason, label: label)
+    }
+
+    /// What the last preview keeps in the categories turned on.
+    private var keptSkips: [Skip] { preview?.skips.filter { config.enabled($0.category) } ?? [] }
+
+    var skipGroups: [SkipGroup] { SkipGroup.of(keptSkips) }
+
+    var keptBytes: Int64 { SkipGroup.keptBytes(keptSkips) }
+
+    var keptCount: Int { Set(keptSkips.map(\.id)).count }
 
     func plannedBytes(_ c: JanitorCore.Category) -> Int64 {
         items(c).filter { $0.kind == .planned }.reduce(0) { $0 + $1.bytes }
@@ -358,6 +371,31 @@ final class Store: ObservableObject {
                                             power: PowerSource.current)
         guard decision != .none else { return }
         Task { await runPreview(quiet: decision == .quiet) }
+    }
+
+    private func checkLowDisk() {
+        guard live else { return }
+        if LowDisk.shouldNotify(freeBytes: freeBytes, cfg: config, lastNotified: Notifier.shared.lastLowDisk) {
+            let message = LowDisk.message(freeBytes: freeBytes, canFree: preview.map { _ in plannedBytes }, keptBytes: keptBytes)
+            Notifier.shared.postLowDisk(title: message.title, body: message.body)
+        }
+        guard automatic, busy == nil, !Janitor.isRunning(),
+              LowDisk.shouldClean(freeBytes: freeBytes, cfg: config, lastRunStart: lastRun?.startedAt) else { return }
+        Task { await cleanForLowDisk() }
+    }
+
+    /// A full run, as the scheduled job does it: large files stay.
+    private func cleanForLowDisk() async {
+        previewID += 1
+        scan = nil
+        quietRefresh = false
+        busy = .scheduled
+        let outcome = await JanitorRunner.run(dryRun: false)
+        busy = nil
+        refresh()
+        if outcome.locked { return watchScheduledRun() }
+        problem = outcome.problem
+        refreshIfDue(.changed)
     }
 
     /// Polls until another run releases the lock, then refreshes what it changed.

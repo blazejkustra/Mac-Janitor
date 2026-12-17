@@ -116,7 +116,7 @@ private struct ItemSection: View {
     }
 }
 
-private struct ItemRow: View {
+struct ItemRow: View {
     @EnvironmentObject private var store: Store
     let item: Item
 
