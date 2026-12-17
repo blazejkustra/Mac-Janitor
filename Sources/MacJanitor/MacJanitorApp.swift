@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // No Dock icon, even when run as a bare binary without the bundle's LSUIElement.
         NSApp.setActivationPolicy(.accessory)
         LegacyAgent.removeInBackground()
+        Notifier.shared.install()
         DispatchQueue.global(qos: .utility).async { Janitor.purgeInBackground() }
         #if DEBUG
         MainActor.assumeIsolated { DebugCapture.install() }

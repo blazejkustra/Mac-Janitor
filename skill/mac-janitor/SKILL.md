@@ -21,7 +21,7 @@ Every command takes `--json`. Planning commands take about a minute (they fetch 
 
 | Command | What it gives |
 |---|---|
-| `"$J" skips --json` | items a run keeps, the reason, holders (process, pid, kind: `cwd`, `open-file`, `executable`, `launch-agent`) and worktree git/PR facts |
+| `"$J" skips --json` | `keptBytes`, `groups` by cause (`pinned`, `inUse`, `liveThread`, `launchAgent`, `linked`, `needsLook`) with an action each, then items a run keeps, the reason, holders (process, pid, kind: `cwd`, `open-file`, `executable`, `launch-agent`) and worktree git/PR facts |
 | `"$J" unknown --min-gb 1 --json` | large folders no category covers, with size and last change |
 | `"$J" plan --json` | what the next run removes anyway; no need to review these |
 | `"$J" inspect <path> --json` | one path: category, verdict, pinned, holders, git/PR state, matched items inside |

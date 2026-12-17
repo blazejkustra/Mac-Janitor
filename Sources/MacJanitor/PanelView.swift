@@ -15,7 +15,9 @@ struct PanelView: View {
 
     var body: some View {
         Group {
-            if let category = store.selected {
+            if store.showingKept {
+                KeptView()
+            } else if let category = store.selected {
                 CategoryDetailView(category: category)
             } else {
                 OverviewView()
@@ -68,6 +70,9 @@ private struct HeroCard: View {
                      + (store.isLowDisk ? ", running low" : ""))
                     .font(.system(size: TextSize.label))
                     .foregroundStyle(store.isLowDisk ? AnyShapeStyle(Palette.critical) : AnyShapeStyle(.secondary))
+                if store.visibleBusy == nil && store.keptBytes > 0 {
+                    KeptLine()
+                }
                 if store.purgeBacklog > 0 {
                     Text("\(Format.bytes(store.purgeBacklog)) from earlier cleans still being deleted")
                         .font(.system(size: TextSize.label))
@@ -160,6 +165,25 @@ private struct HeroCard: View {
                 BigNumber(text: "All clean", caption: "")
             }
         }
+    }
+}
+
+/// What cleans leave alone; opens the list grouped by cause.
+private struct KeptLine: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        Button { store.showingKept = true } label: {
+            HStack(spacing: 4) {
+                Text("Kept: \(Format.bytes(store.keptBytes)) in \(store.keptCount) items").monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: TextSize.label, weight: .semibold))
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: TextSize.label))
+        .foregroundStyle(.secondary)
+        .help("See why these stay and what would free them")
+        .pointingCursor()
     }
 }
 

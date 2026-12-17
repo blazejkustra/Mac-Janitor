@@ -61,6 +61,8 @@ extension Config {
         c.paused = false
         c.intervalHours = 0
         c.lowDiskGB = 0
+        c.cleanWhenLowDisk = false
+        c.notifyBelowGB = 0
         c.refreshMinutes = 0
         c.keep = []
         c.disabled = []
