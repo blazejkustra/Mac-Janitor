@@ -212,6 +212,8 @@ final class ScratchRootsTests: XCTestCase {
         try write(session + "/scratchpad/notes-run/out.bin", bytes: 400_000, hoursAgo: 10)
         try write(session + "/scratchpad/clone/package.json", bytes: 2, hoursAgo: 8)
         XCTAssertTrue(Shell.run(["git", "init", "-q", "--template="], cwd: root + "/" + session + "/scratchpad/clone").ok)
+        try FileManager.default.createDirectory(atPath: root + "/" + session + "/scratchpad/clone/.git/info", withIntermediateDirectories: true)
+        try "node_modules/\n".write(toFile: root + "/" + session + "/scratchpad/clone/.git/info/exclude", atomically: false, encoding: .utf8)
         try write(session + "/scratchpad/clone/src/main.ts", bytes: 100, hoursAgo: 8)
         try write(session + "/scratchpad/clone/node_modules/a/index.js", bytes: 400_000, hoursAgo: 8)
         try write(session + "/scratchpad/building/out.bin", bytes: 400_000, hoursAgo: 1)

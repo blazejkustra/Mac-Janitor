@@ -160,12 +160,14 @@ struct HomeScan {
         }
     }
 
-    /// Whether git tracks any file in `path`, or cannot tell. Output some projects commit
-    /// (`bin`, `deps`, `Pods`) is part of their source there.
-    static func hasTrackedFiles(_ path: String, project: String) -> Bool {
+    /// Whether `path` holds anything git does not ignore (tracked or untracked), or git cannot
+    /// tell. Output some projects commit (`bin`, `deps`, `Pods`) is part of their source there,
+    /// and a folder git would show as untracked may hold the user's own files.
+    static func hasUnignoredFiles(_ path: String, project: String) -> Bool {
         let relative = String(path.dropFirst(project.count + 1))
         let r = Shell.run(["git", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
-                           "ls-files", "-z", "--", relative], cwd: project)
+                           "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--directory",
+                           "--", relative], cwd: project)
         return !r.ok || !r.stdout.isEmpty
     }
 
@@ -285,7 +287,7 @@ enum BuildJanitor {
             let source = projectNewest[project] ?? newestSource(project, newerThan: cutoff)
             projectNewest[project] = source
             guard source <= cutoff, let output = FS.newestMTime(path, newerThan: cutoff), output <= cutoff,
-                  !HomeScan.hasTrackedFiles(path, project: project) else { continue }
+                  !HomeScan.hasUnignoredFiles(path, project: project) else { continue }
             let reason = "\((project as NSString).lastPathComponent) untouched for \(days(max(source, output), now)) days"
             if let a = planPath(.build, path, reason: reason, cfg: cfg, guards: guards, container: project, skips: &skips) {
                 actions.append(a)
