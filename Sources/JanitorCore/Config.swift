@@ -40,6 +40,9 @@ public struct Config: Codable, Equatable, Sendable {
     public var cacheIdleDays = 7.0
     /// A temp folder entry goes once nothing in it was written or read for this long.
     public var tempIdleHours = 24.0
+    /// An entry in a shared cache (clang modules, CocoaPods, SwiftPM, Homebrew) goes after this long;
+    /// fetching or building it again costs a build minutes.
+    public var sharedCacheIdleDays = 30.0
     public var trashIdleDays = 7.0
     public var largeFileIdleDays = 60.0
     public var largeFileMinGB = 0.5
