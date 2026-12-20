@@ -74,4 +74,22 @@ final class QuarantineTests: XCTestCase {
             XCTAssertEqual(Quarantine.refusal(ssh, cfg: cfg, guards: guards), "\(ssh) is never removed by hand")
         }
     }
+
+    func testOnlyLibraryItselfIsRefusedButKeysAndSyncedFoldersAreRefusedWhole() throws {
+        let home = root + "/home"
+        try make("home/Library/Developer/Xcode/Archives/old/a")
+        try make("home/Library/Keychains/old/a")
+        try make("home/.ssh/keys/a")
+        let cfg = Config()
+
+        XCTAssertNil(Quarantine.refusal(home + "/Library/Developer/Xcode/Archives", cfg: cfg, guards: none, home: home))
+        XCTAssertEqual(Quarantine.refusal(home + "/Library", cfg: cfg, guards: none, home: home),
+                       "\(home)/Library is never removed by hand")
+        XCTAssertEqual(Quarantine.refusal(home + "/Library/Keychains", cfg: cfg, guards: none, home: home),
+                       "\(home)/Library/Keychains is never removed by hand")
+        XCTAssertEqual(Quarantine.refusal(home + "/Library/Keychains/old", cfg: cfg, guards: none, home: home),
+                       "\(home)/Library/Keychains/old is inside \(home)/Library/Keychains, which is never removed by hand")
+        XCTAssertEqual(Quarantine.refusal(home + "/.ssh/keys", cfg: cfg, guards: none, home: home),
+                       "\(home)/.ssh/keys is inside \(home)/.ssh, which is never removed by hand")
+    }
 }

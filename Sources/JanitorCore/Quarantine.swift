@@ -16,22 +16,25 @@ public enum Quarantine {
     }
 
     /// Folders nothing removes by hand, wherever they sit: they or what is in them hold keys,
-    /// synced documents or the app's own state.
-    static var untouchable: [String] {
-        let home = Paths.home.path
-        return [home + "/Library", home + "/Library/Keychains", home + "/Library/Mobile Documents", home + "/.ssh",
-                home + "/.gnupg", Paths.support.path]
+    /// synced documents or the app's own state. ~/Library itself is refused too, but not what is in it.
+    static func untouchable(home: String) -> [String] {
+        [home + "/Library/Keychains", home + "/Library/Mobile Documents", home + "/.ssh", home + "/.gnupg",
+         Paths.support.path]
     }
 
     /// Why `path` cannot be quarantined, or nil.
-    public static func refusal(_ path: String, cfg: Config, guards: Guards) -> String? {
-        let home = Paths.home.path
+    public static func refusal(_ path: String, cfg: Config, guards: Guards, home: String = Paths.home.path) -> String? {
+        let untouchable = untouchable(home: home)
         guard FS.lstatInfo(path) != nil else { return "\(path) does not exist" }
         guard path.hasPrefix(home + "/") || path.hasPrefix("/private/tmp/") else {
             return "only paths in the home folder or /private/tmp can be removed by hand"
         }
-        if let p = untouchable.first(where: { path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }) {
-            return "\(p) is never removed by hand"
+        if path == home + "/Library" { return "\(path) is never removed by hand" }
+        if let p = untouchable.first(where: { path == $0 || $0.hasPrefix(path + "/") }) {
+            return path == p ? "\(p) is never removed by hand" : "\(path) contains \(p), which is never removed by hand"
+        }
+        if let p = untouchable.first(where: { path.hasPrefix($0 + "/") }) {
+            return "\(path) is inside \(p), which is never removed by hand"
         }
         let roots = [cfg.avdHome, cfg.scratchpadRoot, cfg.trashDir, cfg.salvageDir, cfg.worktreeSearchRoot] + cfg.scratchRoots + cfg.cacheRoots
         if let root = roots.map(FS.canonical).first(where: { path == $0 || $0.hasPrefix(path + "/") }) {
