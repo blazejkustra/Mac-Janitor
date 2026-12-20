@@ -124,7 +124,24 @@ enum Snapshot {
             planned(.scratchpad, "/private/tmp/claude-501/-Users-me-dev/0c1d2e3f", 48_000_000, "untouched for 15.0 days"),
             planned(.cache, "\(home)/Library/Caches/com.spotify.client", 1_210_000_000, "unused for 41 days"),
             planned(.trash, "\(home)/.Trash/Screen Recording 2026-09-02.mov", 640_000_000, "in the Trash for 12 days"),
-        ], issues: [Issue(.dockerImage, "Docker is not running")])
+        ], skips: keptSkips, issues: [Issue(.dockerImage, "Docker is not running")])
+    }
+
+    private static var keptSkips: [Skip] {
+        let dev = "\(home)/Developer"
+        return [
+            Skip(category: .build, target: "\(dev)/cookinbuddy-app/ios/build", reason:
+                    "cookinbuddy-app untouched for 13 days, but in use (open: \(dev)/cookinbuddy-app)", bytes: 825_000_000),
+            Skip(category: .nodeModules, target: "\(home)/.t3/worktrees/argent/t3-91410874/node_modules", reason:
+                    "worktree untouched for 2.1 days, but in use (working directory: \(home)/.t3/worktrees/argent/t3-91410874)",
+                 bytes: 861_000_000),
+            Skip(category: .scratchpad, target: "/private/tmp/claude-501/-Users-me-dev/3a20bb7d", reason:
+                    "untouched for 2 days, but in use (T3 thread: Argent review)", bytes: 1_530_000_000),
+            Skip(category: .build, target: "\(dev)/witryna-live/.next", reason:
+                    "witryna-live untouched for 38 days, but referenced by LaunchAgent io.witryna.web.plist", bytes: 1_140_000_000),
+            Skip(category: .worktree, target: "\(worktrees)/secondary-text", reason:
+                    "abandoned: untouched for 13.1 days, but \(home)/cookinbuddy-app links into it", bytes: 3_570_000_000),
+        ]
     }
 
     /// The node_modules list from the bug report, with the context each row now carries.
@@ -229,6 +246,7 @@ enum Snapshot {
                             problem: "lsof failed, so nothing in use can be told apart"))
             }),
             ("g-settings", { window(SettingsView(), normal) }),
+            ("g-settings-schedule", { window(SettingsView(page: .schedule), normal) }),
             ("g-settings-categories", { window(SettingsView(page: .categories), normal) }),
             ("g-settings-about", { window(SettingsView(page: .about), normal) }),
             ("g-settings-kept", {
@@ -257,6 +275,11 @@ enum Snapshot {
                             agentStatus: .enabled, purgeBacklog: 175 * gb))
             }),
             ("o-update", { panel(normal, update: "1.0.5") }),
+            ("p-kept", {
+                let s = normal
+                s.showingKept = true
+                return panel(s)
+            }),
         ]
     }
 }

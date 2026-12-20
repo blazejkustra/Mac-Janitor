@@ -17,7 +17,7 @@ public enum AgentCLI {
            janitor unpin <path> [--json]
 
       plan           what a run would remove: path, category, bytes, reason
-      skips          what a run keeps and why, with the processes holding each item
+      skips          what a run keeps, grouped by cause, with the processes holding each item
       unknown        large folders in the home folder that no category covers (default 1 GB)
       inspect        everything janitor knows about one path and what a run would do with it
       remove         remove one item, only if a run would remove it now; needs --yes
@@ -122,34 +122,59 @@ public enum AgentCLI {
         var bytes: Int64
         var reason: String
         var kept: Bool
+        var cause: SkipCause
         var holders: [Holder]
         var worktree: WorktreeFacts?
     }
 
+    struct SkipGroupOutput: Encodable {
+        var cause: SkipCause
+        var title: String
+        var action: String
+        var count: Int
+        var bytes: Int64
+        var paths: [String]
+    }
+
     struct SkipsOutput: Encodable {
+        var keptBytes: Int64
+        var groups: [SkipGroupOutput]
         var items: [SkipItem]
         var issues: [Issue]
     }
 
     static func skipsOutput(_ cfg: Config) throws -> SkipsOutput {
         let (report, details) = try preview(cfg)
-        return SkipsOutput(items: report.skips.map { skipItem($0, cfg, details) }, issues: report.issues)
+        let groups = SkipGroup.of(report.skips).map { g in
+            SkipGroupOutput(cause: g.cause, title: g.title, action: g.action, count: g.count, bytes: g.bytes,
+                            paths: g.skips.map { location($0, cfg) })
+        }
+        return SkipsOutput(keptBytes: SkipGroup.keptBytes(report.skips), groups: groups,
+                           items: report.skips.map { skipItem($0, cfg, details) }, issues: report.issues)
     }
 
     static func skips(_ cfg: Config, _ out: Output) throws -> Int32 {
         let skips = try skipsOutput(cfg)
-        out.emit(skips) {
-            skips.items.flatMap { item in
-                ["\(row(item.category, item.bytes, item.path)): \(item.reason)"] + item.holders.map { "    held by \(holderLine($0))" }
-            } + skips.issues.map(issueLine)
-        }
+        out.emit(skips) { skipsLines(skips) }
         return 0
+    }
+
+    static func skipsLines(_ skips: SkipsOutput) -> [String] {
+        let header = "Kept: \(size(skips.keptBytes)) in \(skips.items.count) \(skips.items.count == 1 ? "item" : "items")"
+        let groups = skips.groups.flatMap { g in
+            ["", "\(g.title): \(size(g.bytes)), \(g.count) \(g.count == 1 ? "item" : "items")", "  \(g.action)"]
+                + skips.items.filter { $0.cause == g.cause }.flatMap { item in
+                    ["  \(row(item.category, item.bytes, item.path)): \(item.reason)"]
+                        + item.holders.map { "      held by \(holderLine($0))" }
+                }
+        }
+        return [header] + groups + (skips.issues.isEmpty ? [] : [""] + skips.issues.map(issueLine))
     }
 
     static func skipItem(_ s: Skip, _ cfg: Config, _ details: Janitor.RunDetails) -> SkipItem {
         let path = location(s, cfg)
         return SkipItem(path: path, category: s.category, bytes: s.bytes > 0 ? s.bytes : FS.allocatedSize(path),
-                        reason: s.reason, kept: s.kept, holders: distinct(details.guards.holders(in: path)),
+                        reason: s.reason, kept: s.kept, cause: SkipCause(s), holders: distinct(details.guards.holders(in: path)),
                         worktree: worktree(containing: path, details))
     }
 

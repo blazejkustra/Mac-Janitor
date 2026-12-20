@@ -26,10 +26,13 @@ From 1.0.2 on, Mac Janitor updates itself: it checks once a day and asks before 
 | Click the menu-bar icon | See what can be freed, by category |
 | Click a category | See every item, with its project, size and reason |
 | Pin an item | Keep it for good, along with everything inside it |
+| Click **Kept** | See what cleans leave alone, grouped by what keeps it, with what would free each group |
 | **Clean** | Remove what is listed, after one confirmation |
 | **Esc** | Back to the overview |
 
-Settings hold the schedule, which categories run and how long each waits.
+Settings hold the schedule, which categories run and how long each waits. Mac Janitor notifies you
+when free space drops below 10 GB (at most every 6 hours), and can start a clean as soon as space
+runs low instead of at the next hourly check.
 
 ## Use with an AI agent
 
@@ -47,7 +50,7 @@ ln -s "/Applications/Mac Janitor.app/Contents/MacOS/MacJanitor" ~/.local/bin/jan
 | Command | |
 |---|---|
 | `janitor plan` | what a run would remove, with sizes and reasons |
-| `janitor skips` | what a run keeps and why, with the processes holding each item |
+| `janitor skips` | what a run keeps, grouped by cause with what would free each group, and the processes holding each item |
 | `janitor unknown [--min-gb N]` | large folders in the home folder no category covers |
 | `janitor inspect <path>` | everything Mac Janitor knows about one path |
 | `janitor remove <path> --yes` | remove one item, only if a run would remove it now |

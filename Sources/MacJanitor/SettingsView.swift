@@ -142,6 +142,24 @@ private struct SchedulePage: View {
                 ValueStepper(value: store.binding(\.lowDiskGB), range: 5...200, step: 5, unit: "GB")
             }
             .disabled(!store.automatic)
+            SettingRow(title: "Clean as soon as space is low",
+                       detail: "Starts within a minute of free space dropping below that, not at the next hourly check.") {
+                BigToggle(isOn: store.binding(\.cleanWhenLowDisk))
+            }
+            .disabled(!store.automatic)
+        }
+        SectionHeader(title: "Notifications")
+        Card {
+            SettingRow(title: "Notify when space is low",
+                       detail: "At most every 6 hours, with what a clean can free.") {
+                BigToggle(isOn: Binding(get: { store.config.notifyBelowGB > 0 },
+                                        set: { on in store.update { $0.notifyBelowGB = on ? Config().notifyBelowGB : 0 } }))
+            }
+            if store.config.notifyBelowGB > 0 {
+                SettingRow(title: "Below") {
+                    ValueStepper(value: store.binding(\.notifyBelowGB), range: 5...100, step: 5, unit: "GB")
+                }
+            }
         }
         if store.agentStatus == .requiresApproval {
             SectionHeader(title: "Needs your OK")
