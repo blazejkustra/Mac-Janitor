@@ -236,6 +236,30 @@ final class ScratchRootsTests: XCTestCase {
         XCTAssertEqual(plan(budgetKB: 100), ["scratchpad/notes-run", "scratchpad/clone/node_modules"])
     }
 
+    func testRepositoriesWithoutAGitFolderAreNeverTrimmedWhole() throws {
+        let session = "claude/-Users-me-app/0c1d2e3f"
+        try write(session + "/scratchpad/old-run/out.bin", bytes: 400_000, hoursAgo: 12)
+        try write(session + "/scratchpad/mirror.git/HEAD", bytes: 20, hoursAgo: 10)
+        try write(session + "/scratchpad/mirror.git/refs/heads/main", bytes: 41, hoursAgo: 10)
+        try write(session + "/scratchpad/mirror.git/objects/pack/p.pack", bytes: 400_000, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/HEAD", bytes: 20, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/refs/heads/main", bytes: 41, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/objects/pack/p.pack", bytes: 400_000, hoursAgo: 10)
+        try write(session + "/scratchpad/jj/.jj/repo/store", bytes: 400_000, hoursAgo: 9)
+        try write(session + "/scratchpad/hg/.hg/store/data", bytes: 400_000, hoursAgo: 9)
+        let savedMinimum = ScratchpadJanitor.minimumPart
+        ScratchpadJanitor.minimumPart = 100_000
+        defer { ScratchpadJanitor.minimumPart = savedMinimum }
+        var cfg = Config()
+        cfg.scratchpadRoot = root + "/claude"
+        cfg.scratchRoots = []
+        cfg.scratchSessionBudgetGB = 1e-6
+        var skips: [Skip] = [], issues: [Issue] = []
+        let planned = ScratchpadJanitor.plan(cfg, guards: none, now: Date(), threads: .success([:]), skips: &skips, issues: &issues)
+            .map { String($0.target.dropFirst(root.count + session.count + 2)) }
+        XCTAssertEqual(planned, ["scratchpad/old-run"])
+    }
+
     func testFoldersOfLiveT3ThreadsStay() throws {
         var cfg = Config()
         cfg.scratchpadRoot = root + "/claude"

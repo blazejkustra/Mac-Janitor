@@ -269,7 +269,7 @@ enum ScratchpadJanitor {
     }
 
     /// A live session over its budget loses what sat untouched in `workspace`, oldest first, until it
-    /// fits. In a git checkout only its build output goes; the commits may exist nowhere else.
+    /// fits. In a repository only its build output goes; the commits may exist nowhere else.
     static func trim(_ workspace: String, session: String, cfg: Config, guards: Guards, now: Date,
                      skips: inout [Skip]) -> [Action] {
         let budget = Int64(cfg.scratchSessionBudgetGB * 1e9)
@@ -298,16 +298,23 @@ enum ScratchpadJanitor {
 
     static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
-    /// The folder itself, or the build output in it when it holds a git checkout.
+    /// The folder itself, or the build output in it when it holds a repository.
     static func removableParts(_ folder: String) -> [String] {
-        guard containsCheckout(folder) else { return [folder] }
+        guard containsRepository(folder) else { return [folder] }
         return HomeScan.scan(folder, skipping: [], largeFileBytes: nil).artifacts.map(\.path)
     }
 
-    static func containsCheckout(_ folder: String) -> Bool {
-        var found = FS.exists(folder + "/.git")
-        FS.walk(folder) { _, name, _, stop in
-            if name == ".git" { found = true }
+    static let repositoryMarkers: Set<String> = [".git", ".jj", ".hg"]
+
+    static func isBareRepository(_ dir: String) -> Bool {
+        FS.exists(dir + "/HEAD") && FS.isDirectory(dir + "/objects") && FS.isDirectory(dir + "/refs")
+    }
+
+    static func containsRepository(_ folder: String) -> Bool {
+        var found = false
+        FS.walk(folder) { path, name, _, stop in
+            let parent = (path as NSString).deletingLastPathComponent
+            if repositoryMarkers.contains(name) || (name == "HEAD" && isBareRepository(parent)) { found = true }
             stop = found
             return !found
         }
@@ -331,7 +338,7 @@ enum ScratchpadJanitor {
         let done = removePath(a)
         let parent = (a.target as NSString).deletingLastPathComponent
         // Drop a Claude Code project folder once its last session is gone; rmdir refuses a non-empty one.
-        let project = [cfg.scratchpadRoot, FS.canonical(cfg.scratchpadRoot)].contains((parent as NSString).deletingLastPathComponent)
+        let project = FS.canonical((parent as NSString).deletingLastPathComponent) == FS.canonical(cfg.scratchpadRoot)
         if done.status == .removed && project { rmdir(parent) }
         return done
     }
