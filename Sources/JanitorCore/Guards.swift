@@ -7,8 +7,11 @@ public struct Guards {
     var openPaths: [String]
     /// Working directories of processes, sorted like `openPaths`.
     var cwdPaths: [String]
-    /// What the watchman daemon holds open, sorted like `openPaths`. It keeps every root it ever watched.
+    /// What the watchman daemon holds open for roots someone subscribes to, sorted like `openPaths`.
     var watchmanPaths: [String]
+    /// Roots watchman watches with no subscriber. It keeps every root it ever watched, long after
+    /// the Metro or Jest that asked for it quit, so these keep nothing in use.
+    var idleWatchmanRoots: [String]
     var launchAgentStrings: [(plist: String, value: String)]
     /// Who holds each path, sorted by path like `openPaths`.
     var holderRecords: [Holder]
@@ -17,11 +20,13 @@ public struct Guards {
     var exists: (String) -> Bool
 
     init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [],
+         watchmanRoots: [String] = [], idleWatchmanRoots: [String] = [],
          launchAgentStrings: [(plist: String, value: String)], holders: [Holder] = [],
          exists: @escaping (String) -> Bool = { _ in true }) {
         self.openPaths = Set(openPaths).sorted()
         self.cwdPaths = Set(cwdPaths).sorted()
-        self.watchmanPaths = Set(watchmanPaths).sorted()
+        self.watchmanPaths = Self.subscribedHolds(watchmanPaths, roots: watchmanRoots, idleRoots: idleWatchmanRoots)
+        self.idleWatchmanRoots = idleWatchmanRoots.sorted()
         self.launchAgentStrings = launchAgentStrings
         self.holderRecords = holders.sorted { $0.path < $1.path }
         self.exists = exists
@@ -52,9 +57,12 @@ public struct Guards {
             else { continue }
             for s in strings(in: plist) { agentStrings.append((name, s)) }
         }
+        let watchman = counted.filter { $0.kind != .cwd && $0.process == "watchman" }.map(\.path)
+        let roots = watchman.isEmpty ? [] : Watchman.roots()
         return Guards(openPaths: counted.filter { $0.kind != .cwd && $0.process != "watchman" }.map(\.path),
                       cwdPaths: counted.filter { $0.kind == .cwd }.map(\.path),
-                      watchmanPaths: counted.filter { $0.kind != .cwd && $0.process == "watchman" }.map(\.path),
+                      watchmanPaths: watchman,
+                      watchmanRoots: roots, idleWatchmanRoots: Watchman.idleRoots(of: roots),
                       launchAgentStrings: agentStrings, holders: holders, exists: { FS.lstatInfo($0) != nil })
     }
 
@@ -129,6 +137,21 @@ public struct Guards {
         }
     }
 
+    /// Watchman holds each root and every folder above it. A hold whose nearest root is idle keeps
+    /// nothing, and neither does a folder above idle roots only.
+    static func subscribedHolds(_ holds: [String], roots: [String], idleRoots: [String]) -> [String] {
+        func under(_ path: String, _ dir: String) -> Bool { path.hasPrefix(dir + "/") }
+        func nearestRoot(_ hold: String) -> String? {
+            (roots + idleRoots).filter { hold == $0 || under(hold, $0) }.max { $0.count < $1.count }
+        }
+        let idle = Set(idleRoots)
+        let live = Set(holds).filter { hold in
+            if let root = nearestRoot(hold) { return !idle.contains(root) }
+            return !idleRoots.contains { under($0, hold) }
+        }
+        return Set(holds).filter { hold in live.contains(hold) || live.contains { under($0, hold) } }.sorted()
+    }
+
     /// Splits `lsof -Fpcfn` output by descriptor and process: each `n` line names the file of the
     /// `f` line before it, held by the process of the `c` line before that.
     static func parseLsof(_ output: String) -> (open: [String], cwd: [String], watchman: [String], holders: [Holder]) {
@@ -201,8 +224,20 @@ public struct Guards {
         holderRecords.first { $0.pid == pid && $0.kind == .cwd }?.path
     }
 
-    /// A path at or under `path` that the watchman daemon holds open.
+    /// A path at or under `path` that the watchman daemon holds open for a subscribed root.
     public func watchmanHold(in path: String) -> String? { Self.first(at: path, in: watchmanPaths, where: exists) }
+
+    /// Idle watchman roots at or under `path`, which go with it.
+    public func idleWatches(in path: String) -> [String] {
+        idleWatchmanRoots.filter { $0 == path || $0.hasPrefix(path + "/") }
+    }
+
+    static let idleWatchNote = "watchman watches it with no subscriber, so that watch is dropped first"
+
+    /// Has watchman drop its idle watches on `path` before it is removed.
+    func dropIdleWatches(in path: String) {
+        for root in idleWatches(in: path) { Watchman.run(["watch-del", root]) }
+    }
 
     /// What `veto` let through for a merged, idle worktree, or nil when nothing holds it.
     public func idleHolders(in path: String) -> String? {
@@ -299,6 +334,15 @@ enum Watchman {
         let r = run(["watch-list"])
         guard r.ok, let list = try? JSONDecoder().decode(WatchList.self, from: Data(r.stdout.utf8)) else { return [] }
         return list.roots
+    }
+
+    /// Those of `roots` with no subscription; a root whose subscriptions cannot be read is not idle.
+    static func idleRoots(of roots: [String]) -> [String] {
+        roots.filter { root in
+            let r = run(["debug-get-subscriptions", root])
+            let reply = r.ok ? try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any] : nil
+            return (reply?["subscriptions"] as? [Any])?.isEmpty == true
+        }
     }
 
     static func unwatch(_ path: String) {

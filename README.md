@@ -145,6 +145,9 @@ removing `node_modules` does not restart the clock.
   shell) has its working directory in it; that process is left in a deleted folder. The same
   worktree also goes while the watchman daemon still watches it; janitor runs
   `watchman watch-del` on its roots first.
+- A watchman watch with no subscriber keeps nothing in use, in any category: watchman keeps every
+  root it ever watched long after Metro or Jest quit. Before removing a folder that holds such a
+  root, janitor runs `watchman watch-del` on it. A watch someone subscribes to still counts as use.
 - Anything a LaunchAgent plist mentions.
 - Anything in the keep list (the pin in the applet).
 - A `node_modules` that another checkout's `node_modules` symlinks into, unless that
