@@ -12,14 +12,19 @@ public struct Guards {
     var launchAgentStrings: [(plist: String, value: String)]
     /// Who holds each path, sorted by path like `openPaths`.
     var holderRecords: [Holder]
+    /// Whether a held path is still on disk. Asked only for holds under a path being judged, since a
+    /// stat can hang on a stalled network mount; lsof also names files deleted while open.
+    var exists: (String) -> Bool
 
     init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [],
-         launchAgentStrings: [(plist: String, value: String)], holders: [Holder] = []) {
+         launchAgentStrings: [(plist: String, value: String)], holders: [Holder] = [],
+         exists: @escaping (String) -> Bool = { _ in true }) {
         self.openPaths = Set(openPaths).sorted()
         self.cwdPaths = Set(cwdPaths).sorted()
         self.watchmanPaths = Set(watchmanPaths).sorted()
         self.launchAgentStrings = launchAgentStrings
         self.holderRecords = holders.sorted { $0.path < $1.path }
+        self.exists = exists
     }
 
     /// Without -b, lsof stats every mount point and file, waiting up to 15 s on each, so
@@ -36,8 +41,8 @@ public struct Guards {
         }
         let paths = parseLsof(r.stdout)
         let holders = classify(paths.holders, processes: processes() ?? [:], launchdJobs: launchdJobs(),
-                               staleAfter: staleAfterHours * 3600, exists: { FS.lstatInfo($0) != nil })
-        let counted = holders.filter { $0.standing != .deletedFile && $0.standing != .daemon }
+                               staleAfter: staleAfterHours * 3600)
+        let counted = holders.filter { $0.standing != .daemon }
         var agentStrings: [(String, String)] = []
         let dir = Paths.home.appendingPathComponent("Library/LaunchAgents").path
         for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".plist") {
@@ -50,7 +55,7 @@ public struct Guards {
         return Guards(openPaths: counted.filter { $0.kind != .cwd && $0.process != "watchman" }.map(\.path),
                       cwdPaths: counted.filter { $0.kind == .cwd }.map(\.path),
                       watchmanPaths: counted.filter { $0.kind != .cwd && $0.process == "watchman" }.map(\.path),
-                      launchAgentStrings: agentStrings, holders: holders)
+                      launchAgentStrings: agentStrings, holders: holders, exists: { FS.lstatInfo($0) != nil })
     }
 
     /// What `ps` says about a process.
@@ -107,15 +112,13 @@ public struct Guards {
     }
 
     static func classify(_ holders: [Holder], processes: [Int: ProcessFacts], launchdJobs: Set<Int>,
-                         staleAfter: TimeInterval, exists: (String) -> Bool) -> [Holder] {
+                         staleAfter: TimeInterval) -> [Holder] {
         holders.map { h in
             var h = h
             guard let pid = h.pid else { return h }
             let facts = processes[pid]
             h.command = facts?.command
-            if !exists(h.path) {
-                h.standing = .deletedFile
-            } else if h.kind == .cwd && isDaemon(h.process, command: facts?.command ?? "") {
+            if h.kind == .cwd && isDaemon(h.process, command: facts?.command ?? "") {
                 h.standing = .daemon
             } else if let f = facts, f.ppid == 1, !launchdJobs.contains(pid), !f.hasTerminal,
                       f.running >= staleAfter, f.cpu < max(1, f.running / 3600) {
@@ -168,7 +171,7 @@ public struct Guards {
     /// whose cwd is in it does not count: it is left in a deleted folder. With `allowingWatchman`,
     /// neither does the watchman daemon, which is told to drop its watch before removal.
     public func veto(_ path: String, allowingWorkingDirectories: Bool = false, allowingWatchman: Bool = false) -> String? {
-        if let hit = Self.first(at: path, in: openPaths) { return "in use (open: \(hit))" + staleNote(hit, path) }
+        if let hit = Self.first(at: path, in: openPaths, where: exists) { return "in use (open: \(hit))" + staleNote(hit, path) }
         if !allowingWatchman, let hit = watchmanHold(in: path) { return "in use (open: \(hit))" }
         if !allowingWorkingDirectories, let hit = workingDirectory(in: path) {
             return "in use (working directory: \(hit))" + staleNote(hit, path)
@@ -183,7 +186,7 @@ public struct Guards {
     /// Names the holders of `hit` when every one of them is stale, and how to stop them.
     func staleNote(_ hit: String, _ target: String) -> String {
         let start = Self.lowerBound(hit, in: holderRecords.lazy.map(\.path))
-        let holding = holderRecords[start...].prefix { $0.path == hit }.filter { $0.standing != .deletedFile && $0.standing != .daemon }
+        let holding = holderRecords[start...].prefix { $0.path == hit }.filter { $0.standing != .daemon }
         guard !holding.isEmpty, holding.allSatisfy({ $0.standing == .stale }) else { return "" }
         let names = Set(holding.map { "\($0.process) (pid \($0.pid ?? 0))" }).sorted().joined(separator: ", ")
         return " by a stale process, \(names): \(holding[holding.startIndex].note ?? "orphaned and idle"); "
@@ -191,7 +194,7 @@ public struct Guards {
     }
 
     /// A process working directory at or under `path`.
-    public func workingDirectory(in path: String) -> String? { Self.first(at: path, in: cwdPaths) }
+    public func workingDirectory(in path: String) -> String? { Self.first(at: path, in: cwdPaths, where: exists) }
 
     /// The working directory of process `pid`, if lsof saw it.
     public func workingDirectory(ofProcess pid: Int) -> String? {
@@ -199,7 +202,7 @@ public struct Guards {
     }
 
     /// A path at or under `path` that the watchman daemon holds open.
-    public func watchmanHold(in path: String) -> String? { Self.first(at: path, in: watchmanPaths) }
+    public func watchmanHold(in path: String) -> String? { Self.first(at: path, in: watchmanPaths, where: exists) }
 
     /// What `veto` let through for a merged, idle worktree, or nil when nothing holds it.
     public func idleHolders(in path: String) -> String? {
@@ -215,7 +218,14 @@ public struct Guards {
     public func holders(in path: String) -> [Holder] {
         let prefix = path + "/"
         let start = Self.lowerBound(path, in: holderRecords.lazy.map(\.path))
-        let held = holderRecords[start...].prefix { $0.path == path || $0.path.hasPrefix(prefix) }
+        let held = holderRecords[start...].prefix { $0.path == path || $0.path.hasPrefix(prefix) }.map { h in
+            var h = h
+            if h.pid != nil, !exists(h.path) {
+                h.standing = .deletedFile
+                h.note = nil
+            }
+            return h
+        }
         let agents = launchAgentStrings.filter { $0.value == path || $0.value.contains(prefix) }
             .map { Holder(path: $0.value, process: $0.plist, pid: nil, kind: .launchAgent) }
         return Array(held) + agents
@@ -230,17 +240,13 @@ public struct Guards {
         return lo
     }
 
-    /// `path` itself or the first entry under it, in a sorted list.
-    static func first(at path: String, in sorted: [String]) -> String? {
+    /// `path` itself or the first entry under it that `keep` accepts, in a sorted list.
+    static func first(at path: String, in sorted: [String], where keep: (String) -> Bool = { _ in true }) -> String? {
+        let exact = lowerBound(path, in: sorted)
+        if exact < sorted.count, sorted[exact] == path, keep(path) { return path }
         // Everything under a folder sorts together, starting at the first string not below `path/`.
-        func first(notBelow key: String) -> String? {
-            let i = lowerBound(key, in: sorted)
-            return i < sorted.count ? sorted[i] : nil
-        }
         let prefix = path + "/"
-        if let hit = first(notBelow: path), hit == path { return hit }
-        if let hit = first(notBelow: prefix), hit.hasPrefix(prefix) { return hit }
-        return nil
+        return sorted[lowerBound(prefix, in: sorted)...].prefix { $0.hasPrefix(prefix) }.first(where: keep)
     }
 }
 

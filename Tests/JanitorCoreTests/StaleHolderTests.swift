@@ -20,7 +20,6 @@ final class StaleHolderTests: XCTestCase {
 
     func testHoldersAreClassified() {
         let holders = [
-            Holder(path: "/w/a/gone.output", process: "dns-sd", pid: 6813, kind: .openFile),
             Holder(path: "/w/b", process: "adb", pid: 21012, kind: .cwd),
             Holder(path: "/w/c", process: "dns-sd", pid: 94213, kind: .cwd),
             Holder(path: "/w/d", process: "node", pid: 500, kind: .cwd),
@@ -29,17 +28,31 @@ final class StaleHolderTests: XCTestCase {
             Holder(path: "/w/g", process: "node", pid: 800, kind: .cwd),
         ]
         let table: [Int: Guards.ProcessFacts] = [
-            6813: facts("dns-sd -B _x._tcp"), 21012: facts(days: 1, "adb -L tcp:5037 fork-server server"),
+            21012: facts(days: 1, "adb -L tcp:5037 fork-server server"),
             94213: facts("dns-sd -G v4 softoobox.local"), 500: facts(ppid: 499, "node server.js"),
             600: facts("next-server"), 700: facts(terminal: true, "-zsh"), 800: facts(days: 3, cpu: 4000, "node build.js"),
         ]
 
-        let classified = Guards.classify(holders, processes: table, launchdJobs: [600], staleAfter: 12 * 3600,
-                                         exists: { $0 != "/w/a/gone.output" })
+        let classified = Guards.classify(holders, processes: table, launchdJobs: [600], staleAfter: 12 * 3600)
 
-        XCTAssertEqual(classified.map(\.standing), [.deletedFile, .daemon, .stale, nil, nil, nil, nil])
-        XCTAssertEqual(classified[2].note, "orphaned, running 9.0 days, 0 s of CPU")
-        XCTAssertEqual(classified[2].command, "dns-sd -G v4 softoobox.local")
+        XCTAssertEqual(classified.map(\.standing), [.daemon, .stale, nil, nil, nil, nil])
+        XCTAssertEqual(classified[1].note, "orphaned, running 9.0 days, 0 s of CPU")
+        XCTAssertEqual(classified[1].command, "dns-sd -G v4 softoobox.local")
+    }
+
+    func testDeletedFilesDoNotVetoAndOnlyHoldsUnderTheJudgedPathAreChecked() {
+        let gone = "/w/a/gone.output", other = "/x/b/elsewhere.log"
+        var checked: [String] = []
+        let guards = Guards(openPaths: [gone, other], cwdPaths: ["/x/c"], launchAgentStrings: [],
+                            holders: [Holder(path: gone, process: "dns-sd", pid: 6813, kind: .openFile, standing: .stale,
+                                             note: "orphaned, running 9.0 days, 0 s of CPU")],
+                            exists: { checked.append($0); return $0 != gone })
+
+        XCTAssertNil(guards.veto("/w/a"))
+        XCTAssertEqual(guards.holders(in: "/w/a").map(\.standing), [.deletedFile])
+        XCTAssertEqual(guards.holders(in: "/w/a").map(\.note), [nil])
+        XCTAssertEqual(Set(checked), [gone])
+        XCTAssertEqual(guards.veto("/x/b"), "in use (open: /x/b/elsewhere.log)")
     }
 
     func testOnlyStaleHoldersAreNamedInTheVeto() {
