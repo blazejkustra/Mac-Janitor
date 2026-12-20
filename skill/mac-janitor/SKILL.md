@@ -21,12 +21,13 @@ Every command takes `--json`. Planning commands take about a minute (they fetch 
 
 | Command | What it gives |
 |---|---|
-| `"$J" skips --json` | `keptBytes`, `groups` by cause (`pinned`, `inUse`, `liveThread`, `launchAgent`, `linked`, `needsLook`) with an action each, then items a run keeps, the reason, holders (process, pid, kind: `cwd`, `open-file`, `executable`, `launch-agent`) and worktree git/PR facts |
+| `"$J" skips --json` | `keptBytes`, `groups` by cause (`pinned`, `inUse`, `liveThread`, `launchAgent`, `linked`, `needsLook`) with an action each, then items a run keeps, the reason, holders (process, pid, kind: `cwd`, `open-file`, `executable`, `launch-agent`, command line, and `standing: stale` for an orphaned idle process) and worktree git/PR facts |
 | `"$J" unknown --min-gb 1 --json` | large folders no category covers, with size and last change |
 | `"$J" plan --json` | what the next run removes anyway; no need to review these |
 | `"$J" inspect <path> --json` | one path: category, verdict, pinned, holders, git/PR state, matched items inside |
 | `"$J" remove <path> --yes --json` | removes one item through the run's guards, salvage and log |
 | `"$J" pin <path>` / `unpin <path>` | keep a path for good, or stop keeping it |
+| `"$J" stop-holders <path> [--pid <n>]` | lists the stale holders of a path; stops the pids named |
 
 ## Steps
 
@@ -49,7 +50,8 @@ Every command takes `--json`. Planning commands take about a minute (they fetch 
      not work around it.
    - Booted simulator: ask, then `xcrun simctl shutdown <udid>`; a later run or `remove` takes it
      once it is idle long enough.
-   - Holder process: ask before stopping anything; name the pid and command.
+   - Holder process: ask before stopping anything; name the pid and command. Once the user agrees,
+     `"$J" stop-holders <path> --pid <n> --json` stops a stale one (SIGTERM, then SIGKILL after 10 s).
    - Something the user wants kept: `"$J" pin <path>`.
 5. End with what was freed (`df -h ~` again) and a short list of repeated patterns that could
    become rules (for example "`~/.t3/projects/*/out/DerivedData` older than 7 days").
