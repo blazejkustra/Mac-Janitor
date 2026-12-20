@@ -224,12 +224,13 @@ public enum AgentCLI {
         let matches = all.filter { $0.path == path }
         var protected: String?
         do { try Safety.check(path) } catch { protected = "\(error)" }
+        let facts = worktree(containing: path, details)
         return Inspection(
             path: path, exists: FS.exists(path), bytes: FS.allocatedSize(path),
             lastModified: FS.newestMTime(path), pinnedBy: cfg.keepEntries(for: path), protected: protected,
             matches: matches, inside: all.filter { $0.path.hasPrefix(path + "/") }.sorted { $0.bytes > $1.bytes },
-            holders: distinct(details.guards.holders(in: path)), worktree: worktree(containing: path, details),
-            verdict: verdict(matches, protected: protected))
+            holders: distinct(details.guards.holders(in: path)), worktree: facts,
+            verdict: verdict(matches, protected: protected) + (facts?.staleRefs.map { " (git fetch failed: \($0))" } ?? ""))
     }
 
     static func verdict(_ matches: [Match], protected: String?) -> String {
@@ -249,7 +250,8 @@ public enum AgentCLI {
         if let f = i.worktree {
             lines.append("worktree \(f.path): idle \(String(format: "%.1f", f.idleDays)) days, dirty \(f.dirty), "
                          + "pushed \(f.headOnRemote), merged \(f.mergedIntoMain), merged PR \(f.mergedPR.map(String.init) ?? "none"), "
-                         + "open PR \(f.openPR.map(String.init) ?? "none"), locked \(f.locked)")
+                         + "open PR \(f.openPR.map(String.init) ?? "none"), locked \(f.locked)"
+                         + (f.staleRefs.map { ", git fetch failed: \($0)" } ?? ""))
         }
         lines += i.holders.map { "held by \(holderLine($0))" }
         lines += i.inside.map { "inside: \(row($0.category, $0.bytes, $0.path)) \($0.status.rawValue): \($0.reason)" }
