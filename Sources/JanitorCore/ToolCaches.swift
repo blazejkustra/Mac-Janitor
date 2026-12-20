@@ -3,10 +3,12 @@ import Foundation
 /// Shared caches that some build reads every day, so they are never idle as a whole: judged
 /// by the entries inside them, and cleaned with the tool's own command where it has one.
 enum ToolCaches {
-    /// A cache folder whose removable entries sit `depth` folders down.
+    /// A cache folder whose removable entries sit `depth` folders down; with `files`, plain files
+    /// there are entries too, where elsewhere they are the tool's own bookkeeping.
     struct Layer {
         var path: String
         var depth: Int
+        var files = false
     }
 
     static var userCacheDir = FS.darwinDir(_CS_DARWIN_USER_CACHE_DIR).map(FS.canonical)
@@ -18,7 +20,7 @@ enum ToolCaches {
                 return [Layer(path: root + "/CocoaPods/Pods/Release", depth: 2),
                         Layer(path: root + "/CocoaPods/Pods/External", depth: 2),
                         Layer(path: root + "/org.swift.swiftpm/repositories", depth: 1),
-                        Layer(path: root + "/org.swift.swiftpm/artifacts", depth: 1)]
+                        Layer(path: root + "/org.swift.swiftpm/artifacts", depth: 1, files: true)]
             }
             if root.hasSuffix("/Xcode/DerivedData") { return [Layer(path: root + "/ModuleCache.noindex", depth: 1)] }
             if root == userCacheDir { return [Layer(path: root + "/clang/ModuleCache", depth: 1)] }
@@ -170,13 +172,17 @@ enum ToolCaches {
         return actions
     }
 
-    /// Each folder `layer.depth` levels into the layer.
+    /// Each folder `layer.depth` levels into the layer, and each file there if the layer counts files.
     static func units(_ layer: Layer) -> [String] {
         var level = [layer.path]
-        for _ in 0..<layer.depth {
+        for step in 1...layer.depth {
+            let files = layer.files && step == layer.depth
             level = level.flatMap { dir in
                 ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted().map { dir + "/" + $0 }
-                    .filter { !FS.isSymlink($0) && FS.isDirectory($0) }
+                    .filter { path in
+                        let type = FS.lstatInfo(path).map { $0.st_mode & S_IFMT }
+                        return type == S_IFDIR || files && type == S_IFREG
+                    }
             }
         }
         return level == [layer.path] ? [] : level

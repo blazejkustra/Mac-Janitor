@@ -71,6 +71,22 @@ final class ToolCachesTests: XCTestCase {
         XCTAssertEqual(result.actions.first?.reason, "unused for 45 days")
     }
 
+    func testSwiftPMArtifactZipsAreEntriesButOtherCachesKeepTheirFiles() throws {
+        let artifacts = "home/Library/Caches/org.swift.swiftpm/artifacts/"
+        try make(artifacts + "https___dl_google_com_old_FirebaseAnalytics_zip")
+        try make(artifacts + "https___dl_google_com_new_FirebaseAnalytics_zip")
+        try make("home/Library/Developer/Xcode/DerivedData/ModuleCache.noindex/modules.timestamp")
+        try make("C/clang/ModuleCache/modules.timestamp")
+        try make("home/Library/Caches/org.swift.swiftpm/repositories/.lock")
+        for path in [artifacts + "https___dl_google_com_old_FirebaseAnalytics_zip",
+                     "home/Library/Developer/Xcode/DerivedData/ModuleCache.noindex/modules.timestamp",
+                     "C/clang/ModuleCache/modules.timestamp", "home/Library/Caches/org.swift.swiftpm/repositories/.lock"] {
+            backdate(root + "/" + path, days: 40)
+        }
+
+        XCTAssertEqual(relative(plan().actions.map(\.target)), [artifacts + "https___dl_google_com_old_FirebaseAnalytics_zip"])
+    }
+
     func testEntriesOfACacheAlreadyPlannedWholeAreNotPlannedTwice() throws {
         try make("C/clang/ModuleCache/OLDHASH/Foundation.pcm")
         backdate(root + "/C/clang", days: 45)
