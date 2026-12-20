@@ -59,7 +59,8 @@ enum TempJanitor {
         candidates += orphanedSimulatorFolders(commands: commands).compactMap { simulatorFolder($0, cutoff: cutoff, now: now) }
         return candidates.compactMap { c -> Action? in
             ScanProgress.folder(c.path)
-            if commands.contains(where: { $0.contains(c.path) }) {
+            let named = c.path.hasPrefix("/private/") ? String(c.path.dropFirst("/private".count)) : c.path
+            if commands.contains(where: { $0.contains(named) }) {
                 skips.append(Skip(category: .temp, target: c.path, reason: "\(c.reason), but a running process names it"))
                 return nil
             }

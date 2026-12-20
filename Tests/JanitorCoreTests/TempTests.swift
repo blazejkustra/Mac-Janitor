@@ -71,6 +71,17 @@ final class TempJanitorTests: XCTestCase {
         XCTAssertTrue(result.skips.first { $0.target == named }!.reason.hasSuffix("but a running process names it"))
     }
 
+    func testProcessNamingThePathWithoutPrivateKeepsIt() throws {
+        let named = try make("T/playwright_chromiumdev_profile-x", megabytes: 2, hours: 30)
+        XCTAssertTrue(named.hasPrefix("/private/var/"))
+        TempJanitor.commandLines = { ["chrome --user-data-dir=\(named.dropFirst("/private".count))"] }
+
+        let result = plan()
+
+        XCTAssertEqual(result.actions.count, 0)
+        XCTAssertEqual(result.skips.map(\.target), [named])
+    }
+
     func testCodeSignClonesGoOnceNoBrowserHoldsThem() throws {
         let old = try make("X/com.google.Chrome.code_sign_clone/code_sign_clone.old", megabytes: 1, hours: 3)
         let open = try make("X/org.chromium.Chromium.code_sign_clone/code_sign_clone.open", megabytes: 1, hours: 3)
