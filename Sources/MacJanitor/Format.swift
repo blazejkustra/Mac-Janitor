@@ -113,8 +113,10 @@ extension JanitorCore.Category {
             return "Agent scratch folders untouched for \(days(c.scratchpadIdleDays)): Claude Code sessions in "
                 + "/private/tmp and T3 Code threads in ~/.t3/scratch."
         case .build:
-            return "Build folders such as node_modules, .next, Pods, build and target in git projects that have not "
-                + "changed for \(days(c.buildIdleDays)). The next build makes them again."
+            return "Build and install folders such as node_modules, Pods, build, target, .venv, bin/obj and _build "
+                + "in git projects (JavaScript, Swift, Android, Rust, C/C++, Java, Python, .NET, Elixir, Haskell, Zig, "
+                + "Dart and more) that have not changed for \(days(c.buildIdleDays)). Folders git does not ignore stay. "
+                + "The next build makes them again."
         case .cache:
             return "Cache entries nothing wrote or read for \(days(c.cacheIdleDays)). Apps and tools rebuild them. "
                 + "macOS's own caches are left alone."

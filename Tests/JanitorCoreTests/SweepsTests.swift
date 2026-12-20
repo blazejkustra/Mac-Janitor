@@ -23,6 +23,15 @@ final class SweepsTests: XCTestCase {
         return full
     }
 
+    func repo(_ dir: String, committing paths: [String] = []) throws {
+        let path = root + "/" + dir
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        XCTAssertTrue(Shell.run(["git", "init", "-q"], cwd: path).ok)
+        guard !paths.isEmpty else { return }
+        XCTAssertTrue(Shell.run(["git", "add", "--"] + paths, cwd: path).ok)
+        XCTAssertTrue(Shell.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], cwd: path).ok)
+    }
+
     /// Sets access and modification times of `path` and everything under it.
     func backdate(_ path: String, days: Double) {
         let t = time_t(Date().addingTimeInterval(-days * 86400).timeIntervalSince1970)
@@ -62,19 +71,20 @@ final class SweepsTests: XCTestCase {
     }
 
     func testBuildOutputNeedsItsMarkerAndAnIdleProject() throws {
-        _ = try make("idle/.git/HEAD", "ref: refs/heads/main")
+        try repo("idle")
+        _ = try make("idle/.gitignore", "node_modules/\nbuild/\n")
         _ = try make("idle/package.json", "{}")
         _ = try make("idle/node_modules/a/index.js")
         _ = try make("idle/android/build.gradle")
         _ = try make("idle/android/build/out.apk")
         _ = try make("idle/docs/build/index.html")
-        _ = try make("busy/.git/HEAD", "ref: refs/heads/main")
+        try repo("busy")
         _ = try make("busy/package.json", "{}")
         _ = try make("busy/node_modules/a/index.js")
-        _ = try make("fresh-output/.git/HEAD", "ref: refs/heads/main")
+        try repo("fresh-output")
         _ = try make("fresh-output/Cargo.toml")
         _ = try make("fresh-output/target/debug/bin")
-        _ = try make("owned/.git/HEAD", "ref: refs/heads/main")
+        try repo("owned")
         _ = try make("owned/package.json", "{}")
         // Installed tools and editor extensions: no build makes these again.
         _ = try make(".vscode/extensions/ext/.git/HEAD", "ref: refs/heads/main")
@@ -109,6 +119,74 @@ final class SweepsTests: XCTestCase {
                                      owner: { $0.hasPrefix(self.root + "/owned/") ? "node_modules" : nil }, skips: &skips)
         XCTAssertEqual(plan.map(\.target), [root + "/idle/android/build", root + "/idle/node_modules"])
         XCTAssertEqual(plan.first?.reason, "idle untouched for 20 days")
+    }
+
+    func testOutputOfOtherLanguagesNeedsItsMarkerAndNoTrackedFile() throws {
+        _ = try make("engine/CMakeLists.txt")
+        _ = try make("engine/src/main.cpp")
+        _ = try make("engine/build/CMakeCache.txt")
+        _ = try make("engine/cmake-build-debug/engine.o")
+        _ = try make("engine/tools/bin/run.sh")
+        _ = try make("engine/.gitignore", "build/\ncmake-build-*/\n")
+        try repo("engine")
+        _ = try make("api/Api.csproj")
+        _ = try make("api/Program.cs")
+        _ = try make("api/bin/Debug/Api.dll")
+        _ = try make("api/obj/project.assets.json")
+        _ = try make("api/.gitignore", "bin/\nobj/\n")
+        try repo("api")
+        _ = try make("ml/pyproject.toml")
+        _ = try make("ml/.venv/lib/python3.12/site-packages/numpy/core.so")
+        _ = try make("ml/.venv/pyvenv.cfg")
+        _ = try make("ml/.gitignore", ".venv/\n")
+        try repo("ml")
+        _ = try make("legacy/Legacy.csproj")
+        _ = try make("legacy/bin/vendor.dll")
+        _ = try make("legacy/obj/project.assets.json")
+        _ = try make("legacy/.gitignore", "obj/\n")
+        try repo("legacy", committing: ["Legacy.csproj", "bin/vendor.dll"])
+        for p in ["engine", "api", "ml", "legacy"] { backdate(root + "/" + p, days: 20) }
+
+        let scan = HomeScan.scan(root, skipping: [], largeFileBytes: nil)
+        XCTAssertEqual(Set(scan.artifacts.map { String($0.path.dropFirst(root.count + 1)) }),
+                       ["engine/build", "engine/cmake-build-debug", "api/bin", "api/obj", "ml/.venv", "legacy/bin", "legacy/obj"])
+
+        var skips: [Skip] = []
+        let plan = BuildJanitor.plan(Config(), guards: none, now: Date(), scan: scan, owner: { _ in nil }, skips: &skips)
+        XCTAssertEqual(plan.map { String($0.target.dropFirst(root.count + 1)) },
+                       ["api/bin", "api/obj", "engine/build", "engine/cmake-build-debug", "legacy/obj", "ml/.venv"])
+    }
+
+    func testOutputGitDoesNotIgnoreStays() throws {
+        _ = try make("kept/CMakeLists.txt")
+        _ = try make("kept/out/results.csv")
+        try repo("kept", committing: ["CMakeLists.txt"])
+        _ = try make("ignored/CMakeLists.txt")
+        _ = try make("ignored/.gitignore", "out/\n")
+        _ = try make("ignored/out/results.csv")
+        try repo("ignored", committing: ["CMakeLists.txt", ".gitignore"])
+        for p in ["kept", "ignored"] { backdate(root + "/" + p, days: 20) }
+
+        let scan = HomeScan.scan(root, skipping: [], largeFileBytes: nil)
+        XCTAssertEqual(Set(scan.artifacts.map { String($0.path.dropFirst(root.count + 1)) }), ["kept/out", "ignored/out"])
+        var skips: [Skip] = []
+        let plan = BuildJanitor.plan(Config(), guards: none, now: Date(), scan: scan, owner: { _ in nil }, skips: &skips)
+        XCTAssertEqual(plan.map(\.target), [root + "/ignored/out"])
+    }
+
+    func testAFreshFileInAnUnmarkedBuildFolderKeepsTheProjectBusy() throws {
+        try repo("app")
+        _ = try make("app/.gitignore", "node_modules/\n")
+        _ = try make("app/package.json", "{}")
+        _ = try make("app/node_modules/a/index.js")
+        _ = try make("app/docs/build/index.html")
+        backdate(root + "/app", days: 20)
+        _ = try make("app/docs/build/edited.html")
+
+        let scan = HomeScan.scan(root, skipping: [], largeFileBytes: nil)
+        XCTAssertEqual(scan.artifacts.map(\.path), [root + "/app/node_modules"])
+        var skips: [Skip] = []
+        XCTAssertEqual(BuildJanitor.plan(Config(), guards: none, now: Date(), scan: scan, owner: { _ in nil }, skips: &skips).count, 0)
     }
 
     func testLargeFilesSkipHiddenFoldersDiskImagesAndGitPacks() throws {
