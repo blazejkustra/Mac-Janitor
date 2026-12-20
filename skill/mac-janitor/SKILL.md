@@ -26,6 +26,7 @@ Every command takes `--json`. Planning commands take about a minute (they fetch 
 | `"$J" plan --json` | what the next run removes anyway; no need to review these |
 | `"$J" inspect <path> --json` | one path: category, verdict, pinned, holders, git/PR state, matched items inside |
 | `"$J" remove <path> --yes --json` | removes one item through the run's guards, salvage and log |
+| `"$J" remove <path> --uncovered --yes --reason "<why>" --json` | moves a path no rule covers into a quarantine, deleted after 24 hours |
 | `"$J" pin <path>` / `unpin <path>` | keep a path for good, or stop keeping it |
 | `"$J" stop-holders <path> [--pid <n>]` | lists the stale holders of a path; stops the pids named |
 
@@ -61,7 +62,8 @@ Every command takes `--json`. Planning commands take about a minute (they fetch 
 - Never delete with `rm`, `trash`, `git worktree remove` or `simctl delete`. Only `janitor remove`,
   and only after the user confirms that item.
 - Never stop a process or shut down a simulator without asking.
-- `unknown` folders match no category, so `remove` refuses them. Tell the user what they are and
-  let them delete by hand if they want.
+- `unknown` folders match no category, so plain `remove` refuses them. Tell the user what each is;
+  only for one the user names, use `remove <path> --uncovered --yes --reason "<the user's words>"`.
+  It refuses checkouts, pinned and held paths, and the item stays in the quarantine for 24 hours.
 - Without Full Disk Access for the terminal, Desktop, Documents and Downloads are skipped; the
   `issues` list says so.

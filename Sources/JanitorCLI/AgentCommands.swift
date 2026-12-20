@@ -13,6 +13,7 @@ public enum AgentCLI {
            janitor unknown [--min-gb <n>] [--json]
            janitor inspect <path> [--json]
            janitor remove <path> [--yes] [--json]
+           janitor remove <path> --uncovered [--yes --reason <text>] [--json]
            janitor pin <path> [--json]
            janitor unpin <path> [--json]
            janitor stop-holders <path> [--pid <n>]... [--json]
@@ -23,6 +24,9 @@ public enum AgentCLI {
       inspect        everything janitor knows about one path and what a run would do with it
       remove         remove one item, only if a run would remove it now; needs --yes
                      unless confirmed at a terminal
+                     --uncovered: a path no rule covers, after the same guards; it is moved
+                     to a quarantine and deleted for good after 24 hours. Without a
+                     terminal it needs --yes and a --reason
       pin, unpin     keep a path for good, or stop keeping it
       stop-holders   list the stale processes holding a path: orphaned, idle, with no terminal;
                      stops the ones named with --pid, or all after a yes at a terminal
@@ -33,6 +37,8 @@ public enum AgentCLI {
         var path: String?
         var json = false
         var yes = false
+        var uncovered = false
+        var reason: String?
         var minGB = 1.0
         var pids: [Int] = []
 
@@ -47,6 +53,10 @@ public enum AgentCLI {
                 case "--pid" where command == "stop-holders":
                     guard let pid = rest.popFirst().flatMap({ Int($0) }), pid > 1 else { return nil }
                     parsed.pids.append(pid)
+                case "--uncovered" where command == "remove": parsed.uncovered = true
+                case "--reason" where command == "remove":
+                    guard let text = rest.popFirst(), !text.isEmpty else { return nil }
+                    parsed.reason = text
                 case "--min-gb" where command == "unknown":
                     guard let value = rest.popFirst().flatMap(Double.init), value > 0 else { return nil }
                     parsed.minGB = value
@@ -55,6 +65,7 @@ public enum AgentCLI {
                 default: return nil
                 }
             }
+            guard parsed.reason == nil || parsed.uncovered else { return nil }
             return pathCommands.contains(command) == (parsed.path != nil) ? parsed : nil
         }
     }
@@ -79,6 +90,7 @@ public enum AgentCLI {
             case "skips": return try skips(cfg, out)
             case "unknown": return unknown(cfg, minGB: parsed.minGB, out)
             case "inspect": return try inspect(path!, cfg, out)
+            case "remove" where parsed.uncovered: return try removeUncovered(path!, cfg, yes: parsed.yes, reason: parsed.reason, out)
             case "remove": return try remove(path!, cfg, yes: parsed.yes, out)
             case "pin": return try pin(path!, cfg, out)
             case "stop-holders": return try stopHolders(path!, cfg, pids: parsed.pids, out)
@@ -310,6 +322,30 @@ public enum AgentCLI {
             throw JanitorError("not removed: \(s.reason)")
         }
         throw JanitorError("not removed: no category would remove \(path) now; see `janitor inspect`")
+    }
+
+    /// Moves a path no rule covers into the quarantine, after the guards a run applies and a confirmation.
+    static func removeUncovered(_ path: String, _ cfg: Config, yes: Bool, reason: String?, _ out: Output) throws -> Int32 {
+        if yes && reason == nil { throw JanitorError("remove --uncovered --yes needs a --reason") }
+        if !yes && !isInteractive() { throw JanitorError("remove --uncovered needs --yes and a --reason when not run at a terminal") }
+        let covered = try Janitor.run(cfg, dryRun: true, only: ids(for: path, cfg))
+        if let a = covered.actions.first(where: { location($0, cfg) == path }) {
+            throw JanitorError("a run removes it (\(a.category.rawValue)): \(a.reason); use `janitor remove \(path)`")
+        }
+        if let s = covered.skips.first(where: { location($0, cfg) == path }) { throw JanitorError("not removed: \(s.reason)") }
+        let guards = try Guards.gather()
+        if let refusal = Quarantine.refusal(path, cfg: cfg, guards: guards) { throw JanitorError("not removed: \(refusal)") }
+        if !yes {
+            FileHandle.standardError.write(Data(("\(size(FS.allocatedSize(path))) \(path): no rule covers it.\n"
+                + "Move it to the quarantine, deleted for good after 24 hours? [y/N] ").utf8))
+            guard readAnswer()?.lowercased().hasPrefix("y") == true else { throw JanitorError("not removed: not confirmed") }
+        }
+        let entry = try Quarantine.move(path, reason: reason ?? "removed by hand at a terminal")
+        log("remove --uncovered \(path) (\(size(entry.bytes))): \(entry.reason); moved to \(entry.quarantined)")
+        out.emit(entry) {
+            ["quarantined \(size(entry.bytes)) \(path) -> \(entry.quarantined) (deleted after \(entry.deleteAfter.formatted()))"]
+        }
+        return 0
     }
 
     /// Shows what a run would do with `path` and asks on the terminal.
