@@ -240,9 +240,10 @@ final class SweepsTests: XCTestCase {
     }
 
     func testBuildOutputUnderAWatchNobodySubscribesToGoes() throws {
-        _ = try make("app/.git/HEAD", "ref: refs/heads/main")
+        _ = try make("app/.gitignore", "Pods/\n")
         _ = try make("app/ios/Podfile")
         _ = try make("app/ios/Pods/Manifest.lock")
+        try repo("app", committing: [".gitignore", "ios/Podfile"])
         backdate(root + "/app", days: 20)
         let scan = HomeScan.scan(root, skipping: [], largeFileBytes: nil)
         func plan(_ guards: Guards) -> [Action] {
