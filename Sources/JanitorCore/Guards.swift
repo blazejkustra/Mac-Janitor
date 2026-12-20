@@ -19,12 +19,13 @@ public struct Guards {
     /// stat can hang on a stalled network mount; lsof also names files deleted while open.
     var exists: (String) -> Bool
 
-    init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [], idleWatchmanRoots: [String] = [],
+    init(openPaths: [String], cwdPaths: [String] = [], watchmanPaths: [String] = [],
+         watchmanRoots: [String] = [], idleWatchmanRoots: [String] = [],
          launchAgentStrings: [(plist: String, value: String)], holders: [Holder] = [],
          exists: @escaping (String) -> Bool = { _ in true }) {
         self.openPaths = Set(openPaths).sorted()
         self.cwdPaths = Set(cwdPaths).sorted()
-        self.watchmanPaths = Self.subscribedHolds(watchmanPaths, idleRoots: idleWatchmanRoots)
+        self.watchmanPaths = Self.subscribedHolds(watchmanPaths, roots: watchmanRoots, idleRoots: idleWatchmanRoots)
         self.idleWatchmanRoots = idleWatchmanRoots.sorted()
         self.launchAgentStrings = launchAgentStrings
         self.holderRecords = holders.sorted { $0.path < $1.path }
@@ -57,10 +58,11 @@ public struct Guards {
             for s in strings(in: plist) { agentStrings.append((name, s)) }
         }
         let watchman = counted.filter { $0.kind != .cwd && $0.process == "watchman" }.map(\.path)
+        let roots = watchman.isEmpty ? [] : Watchman.roots()
         return Guards(openPaths: counted.filter { $0.kind != .cwd && $0.process != "watchman" }.map(\.path),
                       cwdPaths: counted.filter { $0.kind == .cwd }.map(\.path),
                       watchmanPaths: watchman,
-                      idleWatchmanRoots: watchman.isEmpty ? [] : Watchman.idleRoots(),
+                      watchmanRoots: roots, idleWatchmanRoots: Watchman.idleRoots(of: roots),
                       launchAgentStrings: agentStrings, holders: holders, exists: { FS.lstatInfo($0) != nil })
     }
 
@@ -135,12 +137,19 @@ public struct Guards {
         }
     }
 
-    /// Watchman holds each root and every folder above it. Those in or above idle roots only keep nothing.
-    static func subscribedHolds(_ holds: [String], idleRoots: [String]) -> [String] {
+    /// Watchman holds each root and every folder above it. A hold whose nearest root is idle keeps
+    /// nothing, and neither does a folder above idle roots only.
+    static func subscribedHolds(_ holds: [String], roots: [String], idleRoots: [String]) -> [String] {
         func under(_ path: String, _ dir: String) -> Bool { path.hasPrefix(dir + "/") }
-        let outsideIdle = Set(holds).filter { hold in !idleRoots.contains { hold == $0 || under(hold, $0) } }
-        let subscribed = outsideIdle.filter { hold in !idleRoots.contains { under($0, hold) } }
-        return outsideIdle.filter { hold in subscribed.contains(hold) || subscribed.contains { under($0, hold) } }.sorted()
+        func nearestRoot(_ hold: String) -> String? {
+            (roots + idleRoots).filter { hold == $0 || under(hold, $0) }.max { $0.count < $1.count }
+        }
+        let idle = Set(idleRoots)
+        let live = Set(holds).filter { hold in
+            if let root = nearestRoot(hold) { return !idle.contains(root) }
+            return !idleRoots.contains { under($0, hold) }
+        }
+        return Set(holds).filter { hold in live.contains(hold) || live.contains { under($0, hold) } }.sorted()
     }
 
     /// Splits `lsof -Fpcfn` output by descriptor and process: each `n` line names the file of the
@@ -327,9 +336,9 @@ enum Watchman {
         return list.roots
     }
 
-    /// Roots with no subscription; empty when watchman is missing, not running or fails.
-    static func idleRoots() -> [String] {
-        roots().filter { root in
+    /// Those of `roots` with no subscription; a root whose subscriptions cannot be read is not idle.
+    static func idleRoots(of roots: [String]) -> [String] {
+        roots.filter { root in
             let r = run(["debug-get-subscriptions", root])
             let reply = r.ok ? try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any] : nil
             return (reply?["subscriptions"] as? [Any])?.isEmpty == true

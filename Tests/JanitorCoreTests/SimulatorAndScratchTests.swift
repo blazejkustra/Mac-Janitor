@@ -53,7 +53,19 @@ final class WorkingDirectoryGuardTests: XCTestCase {
 
     func testFoldersAboveOnlyIdleRootsKeepNothing() {
         let holds = ["/u", "/u/dev", "/u/dev/app", "/u/dev/live", "/u/old", "/u/old/x", "/u/old/x/app2"]
-        XCTAssertEqual(Guards.subscribedHolds(holds, idleRoots: ["/u/dev/app", "/u/old/x/app2"]), ["/u", "/u/dev", "/u/dev/live"])
+        let idle = ["/u/dev/app", "/u/old/x/app2"]
+        XCTAssertEqual(Guards.subscribedHolds(holds, roots: idle + ["/u/dev/live"], idleRoots: idle), ["/u", "/u/dev", "/u/dev/live"])
+    }
+
+    func testASubscribedRootInsideAnIdleOneStillKeepsWhatIsInIt() {
+        let g = Guards(openPaths: [], watchmanPaths: ["/u", "/u/outer", "/u/outer/inner"],
+                       watchmanRoots: ["/u/outer", "/u/outer/inner"], idleWatchmanRoots: ["/u/outer"], launchAgentStrings: [])
+        XCTAssertEqual(g.veto("/u/outer/inner"), "in use (open: /u/outer/inner)")
+        XCTAssertEqual(g.veto("/u/outer"), "in use (open: /u/outer)")
+        XCTAssertNil(g.veto("/u/outer/ios/Pods"))
+        XCTAssertEqual(Guards.subscribedHolds(["/u", "/u/outer", "/u/outer/inner", "/u/outer/inner/x"],
+                                              roots: ["/u/outer", "/u/outer/inner"], idleRoots: ["/u/outer/inner"]),
+                       ["/u", "/u/outer"])
     }
 
     func testIdleRootsAreTheOnesWithoutSubscriptions() {
@@ -67,9 +79,9 @@ final class WorkingDirectoryGuardTests: XCTestCase {
             default: return ShellResult(status: 1, stdout: "", stderr: "unexpected")
             }
         }
-        XCTAssertEqual(Watchman.idleRoots(), ["/app"])
+        XCTAssertEqual(Watchman.idleRoots(of: Watchman.roots()), ["/app"])
         Watchman.run = { _ in ShellResult(status: 1, stdout: "", stderr: "not running") }
-        XCTAssertEqual(Watchman.idleRoots(), [])
+        XCTAssertEqual(Watchman.idleRoots(of: Watchman.roots()), [])
     }
 
     func testOpenFilesStillVetoWhenWatchmanIsAllowed() {
