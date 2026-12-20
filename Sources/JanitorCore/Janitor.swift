@@ -57,7 +57,7 @@ public enum Janitor {
         let wt = WorktreeJanitor(cfg: cfg, guards: guards, only: only)
         Safety.protectedPaths = (wt.repos + wt.repos.map(WorktreeJanitor.root)
             + [cfg.avdHome, cfg.scratchpadRoot, cfg.trashDir, cfg.androidSDK + "/system-images"] + cfg.scratchRoots
-               + cfg.cacheRoots)
+               + cfg.cacheRoots + cfg.projectRoots)
             .map(FS.canonical)
         let worktrees = wt.plan()
         details?.worktrees = wt.facts
@@ -91,21 +91,30 @@ public enum Janitor {
         let unscanned = Set([searchRoot + "/Library", FS.canonical(cfg.trashDir)] + cfg.cacheRoots.map(FS.canonical)
                             + Privacy.unwalked())
         let largeFileBytes = cfg.enabled(.largeFile) ? Int64(cfg.largeFileMinGB * 1e9) : nil
-        let scan = !cfg.enabled(.build) && !cfg.enabled(.largeFile) ? HomeScan()
-            : only.map { ids in
-                HomeScan.named(ids.compactMap { id in id.firstIndex(of: ":").map { String(id[id.index(after: $0)...]) } },
-                               root: searchRoot, skipping: unscanned, largeFileBytes: largeFileBytes)
-            } ?? HomeScan.scan(searchRoot, skipping: unscanned, largeFileBytes: largeFileBytes)
+        let scanRoots = [searchRoot] + cfg.projectRoots.map { FS.canonical(FS.normalize($0)) }.filter(FS.isDirectory)
+        var scan = HomeScan()
+        if cfg.enabled(.build) || cfg.enabled(.largeFile) {
+            let named = only.map { ids in ids.compactMap { id in id.firstIndex(of: ":").map { String(id[id.index(after: $0)...]) } } }
+            for root in scanRoots {
+                scan.add(named.map { HomeScan.named($0, root: root, skipping: unscanned, largeFileBytes: largeFileBytes) }
+                         ?? HomeScan.scan(root, skipping: unscanned, largeFileBytes: largeFileBytes))
+            }
+        }
         // Worktrees and their node_modules are the worktree rules' to judge, and a
         // worktree's node_modules may link into its repo's.
         let worktreeTargets = worktrees.map(\.action.target)
         let nodeModulesOwners = wt.repos + wt.repos.map(WorktreeJanitor.root) + wt.scanned
         func under(_ path: String, _ dirs: [String]) -> Bool { dirs.contains { path == $0 || path.hasPrefix($0 + "/") } }
-        let builds = cfg.enabled(.build) ? BuildJanitor.plan(cfg, guards: guards, now: started, scan: scan, owner: { path in
+        func buildOwner(_ path: String) -> String? {
             if under(path, worktreeTargets) { return "worktree" }
             if (path as NSString).lastPathComponent == "node_modules", under(path, nodeModulesOwners) { return "node_modules" }
             return nil
-        }, skips: &skips) : []
+        }
+        let builds = cfg.enabled(.build)
+            ? BuildJanitor.plan(cfg, guards: guards, now: started, scan: scan, owner: buildOwner, skips: &skips)
+                + DerivedData.plan(scan.derivedData, cfg: cfg, guards: guards, now: started, owner: buildOwner,
+                                   skips: &skips, issues: &issues)
+            : []
         ScanProgress.found(.build, builds, skips)
         let large = cfg.enabled(.largeFile) ? LargeFileJanitor.plan(cfg, guards: guards, now: started, scan: scan, skips: &skips) : []
         ScanProgress.found(.largeFile, large, skips)
