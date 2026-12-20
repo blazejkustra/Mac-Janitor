@@ -175,7 +175,7 @@ private struct KeptLine: View {
     var body: some View {
         Button { store.showingKept = true } label: {
             HStack(spacing: 4) {
-                Text("Kept: \(Format.bytes(store.keptBytes)) in \(store.keptCount) items").monospacedDigit()
+                Text("Kept: \(Format.bytes(store.keptBytes)) in \(store.keptCount) \(store.keptCount == 1 ? "item" : "items")").monospacedDigit()
                 Image(systemName: "chevron.right").font(.system(size: TextSize.label, weight: .semibold))
             }
         }

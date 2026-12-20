@@ -24,7 +24,7 @@ struct KeptView: View {
                     IconTile(symbol: "lock", size: 40)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Kept").font(.system(size: TextSize.heading, weight: .semibold))
-                        Text("\(Format.bytes(store.keptBytes)) in \(store.keptCount) items")
+                        Text("\(Format.bytes(store.keptBytes)) in \(store.keptCount) \(store.keptCount == 1 ? "item" : "items")")
                             .font(.system(size: TextSize.body))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()

@@ -160,7 +160,7 @@ public enum AgentCLI {
     }
 
     static func skipsLines(_ skips: SkipsOutput) -> [String] {
-        let header = "Kept: \(size(skips.keptBytes)) in \(skips.items.count) items"
+        let header = "Kept: \(size(skips.keptBytes)) in \(skips.items.count) \(skips.items.count == 1 ? "item" : "items")"
         let groups = skips.groups.flatMap { g in
             ["", "\(g.title): \(size(g.bytes)), \(g.count) \(g.count == 1 ? "item" : "items")", "  \(g.action)"]
                 + skips.items.filter { $0.cause == g.cause }.flatMap { item in
