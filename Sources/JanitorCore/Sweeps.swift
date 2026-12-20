@@ -67,10 +67,7 @@ enum CacheJanitor {
             ".android/cache",
         ].map { home + "/" + $0 }
         // The per-user cache folder under /var/folders.
-        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
-        if confstr(_CS_DARWIN_USER_CACHE_DIR, &buf, buf.count) > 0 {
-            roots.append(FS.normalize(String(cString: buf)))
-        }
+        if let dir = FS.darwinDir(_CS_DARWIN_USER_CACHE_DIR) { roots.append(dir) }
         return roots
     }
 

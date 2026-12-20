@@ -57,7 +57,7 @@ public enum Janitor {
         let wt = WorktreeJanitor(cfg: cfg, guards: guards, only: only)
         Safety.protectedPaths = (wt.repos + wt.repos.map(WorktreeJanitor.root)
             + [cfg.avdHome, cfg.scratchpadRoot, cfg.trashDir, cfg.androidSDK + "/system-images"] + cfg.scratchRoots
-               + cfg.cacheRoots + cfg.projectRoots)
+               + cfg.cacheRoots + cfg.projectRoots + TempJanitor.roots)
             .map(FS.canonical)
         let worktrees = wt.plan()
         details?.worktrees = wt.facts
@@ -121,6 +121,9 @@ public enum Janitor {
         ScanProgress.step("Checking app and developer caches")
         let caches = cfg.enabled(.cache) ? CacheJanitor.plan(cfg, guards: guards, now: started, skips: &skips) : []
         ScanProgress.found(.cache, caches, skips)
+        ScanProgress.step("Checking temp folders")
+        let temps = cfg.enabled(.temp) ? TempJanitor.plan(cfg, guards: guards, now: started, skips: &skips, issues: &issues) : []
+        ScanProgress.found(.temp, temps, skips)
         ScanProgress.step("Checking the Trash")
         let trash = cfg.enabled(.trash) ? TrashJanitor.plan(cfg, guards: guards, now: started, skips: &skips, issues: &issues) : []
         ScanProgress.found(.trash, trash, skips)
@@ -163,7 +166,7 @@ public enum Janitor {
         }
         for a in sims where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : SimulatorJanitor.execute(a)) }
         for a in images where wanted(a) { record(dryRun ? a : DockerJanitor.execute(a)) }
-        for a in builds + caches + trash where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : removePath(a)) }
+        for a in builds + caches + temps + trash where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : removePath(a)) }
         for a in large where wanted(a) && stillFree(a, a.target) { record(dryRun ? a : LargeFileJanitor.execute(a)) }
         if !dryRun && only == nil { pruneSalvage(cfg, now: started, log: log) }
         for s in skips { log("skip \(s.category.rawValue) \(s.target): \(s.reason)") }
