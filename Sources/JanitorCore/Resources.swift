@@ -301,7 +301,8 @@ enum ScratchpadJanitor {
     /// The folder itself, or the build output in it when it holds a repository.
     static func removableParts(_ folder: String) -> [String] {
         guard containsRepository(folder) else { return [folder] }
-        return HomeScan.scan(folder, skipping: [], largeFileBytes: nil).artifacts.map(\.path)
+        return HomeScan.scan(folder, skipping: [], largeFileBytes: nil).artifacts
+            .filter { !HomeScan.hasTrackedFiles($0.path, project: $0.project) }.map(\.path)
     }
 
     static let repositoryMarkers: Set<String> = [".git", ".jj", ".hg"]

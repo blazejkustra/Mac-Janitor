@@ -210,8 +210,8 @@ final class ScratchRootsTests: XCTestCase {
     func testALiveSessionOverItsBudgetLosesIdleSubfoldersOldestFirst() throws {
         let session = "claude/-Users-me-app/0c1d2e3f"
         try write(session + "/scratchpad/notes-run/out.bin", bytes: 400_000, hoursAgo: 10)
-        try write(session + "/scratchpad/clone/.git/HEAD", bytes: 20, hoursAgo: 8)
         try write(session + "/scratchpad/clone/package.json", bytes: 2, hoursAgo: 8)
+        XCTAssertTrue(Shell.run(["git", "init", "-q", "--template="], cwd: root + "/" + session + "/scratchpad/clone").ok)
         try write(session + "/scratchpad/clone/src/main.ts", bytes: 100, hoursAgo: 8)
         try write(session + "/scratchpad/clone/node_modules/a/index.js", bytes: 400_000, hoursAgo: 8)
         try write(session + "/scratchpad/building/out.bin", bytes: 400_000, hoursAgo: 1)
