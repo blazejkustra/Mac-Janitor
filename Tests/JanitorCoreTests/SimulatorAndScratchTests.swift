@@ -194,6 +194,72 @@ final class ScratchRootsTests: XCTestCase {
         XCTAssertTrue(FS.exists(root + "/t3"))
     }
 
+    func write(_ path: String, bytes: Int, hoursAgo: Double) throws {
+        let full = root + "/" + path
+        try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: bytes).write(to: URL(fileURLWithPath: full))
+        let t = time_t(Date().addingTimeInterval(-hoursAgo * 3600).timeIntervalSince1970)
+        var times = [timeval(tv_sec: t, tv_usec: 0), timeval(tv_sec: t, tv_usec: 0)]
+        var dir = full
+        while dir.count > root.count {
+            lutimes(dir, &times)
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+    }
+
+    func testALiveSessionOverItsBudgetLosesIdleSubfoldersOldestFirst() throws {
+        let session = "claude/-Users-me-app/0c1d2e3f"
+        try write(session + "/scratchpad/notes-run/out.bin", bytes: 400_000, hoursAgo: 10)
+        try write(session + "/scratchpad/clone/.git/HEAD", bytes: 20, hoursAgo: 8)
+        try write(session + "/scratchpad/clone/package.json", bytes: 2, hoursAgo: 8)
+        try write(session + "/scratchpad/clone/src/main.ts", bytes: 100, hoursAgo: 8)
+        try write(session + "/scratchpad/clone/node_modules/a/index.js", bytes: 400_000, hoursAgo: 8)
+        try write(session + "/scratchpad/building/out.bin", bytes: 400_000, hoursAgo: 1)
+        try write(session + "/tasks/b1.output", bytes: 10, hoursAgo: 0)
+        try write(session + "/scratchpad/tiny/a.txt", bytes: 10, hoursAgo: 20)
+        let savedMinimum = ScratchpadJanitor.minimumPart
+        ScratchpadJanitor.minimumPart = 100_000
+        defer { ScratchpadJanitor.minimumPart = savedMinimum }
+        var cfg = Config()
+        cfg.scratchpadRoot = root + "/claude"
+        cfg.scratchRoots = []
+
+        func plan(budgetKB: Double) -> [String] {
+            cfg.scratchSessionBudgetGB = budgetKB * 1e3 / 1e9
+            var skips: [Skip] = [], issues: [Issue] = []
+            return ScratchpadJanitor.plan(cfg, guards: none, now: Date(), threads: .success([:]), skips: &skips, issues: &issues)
+                .map { String($0.target.dropFirst(root.count + session.count + 2)) }
+        }
+
+        XCTAssertEqual(plan(budgetKB: 5000), [])
+        XCTAssertEqual(plan(budgetKB: 900), ["scratchpad/notes-run"])
+        XCTAssertEqual(plan(budgetKB: 100), ["scratchpad/notes-run", "scratchpad/clone/node_modules"])
+    }
+
+    func testRepositoriesWithoutAGitFolderAreNeverTrimmedWhole() throws {
+        let session = "claude/-Users-me-app/0c1d2e3f"
+        try write(session + "/scratchpad/old-run/out.bin", bytes: 400_000, hoursAgo: 12)
+        try write(session + "/scratchpad/mirror.git/HEAD", bytes: 20, hoursAgo: 10)
+        try write(session + "/scratchpad/mirror.git/refs/heads/main", bytes: 41, hoursAgo: 10)
+        try write(session + "/scratchpad/mirror.git/objects/pack/p.pack", bytes: 400_000, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/HEAD", bytes: 20, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/refs/heads/main", bytes: 41, hoursAgo: 10)
+        try write(session + "/scratchpad/nested/repo.git/objects/pack/p.pack", bytes: 400_000, hoursAgo: 10)
+        try write(session + "/scratchpad/jj/.jj/repo/store", bytes: 400_000, hoursAgo: 9)
+        try write(session + "/scratchpad/hg/.hg/store/data", bytes: 400_000, hoursAgo: 9)
+        let savedMinimum = ScratchpadJanitor.minimumPart
+        ScratchpadJanitor.minimumPart = 100_000
+        defer { ScratchpadJanitor.minimumPart = savedMinimum }
+        var cfg = Config()
+        cfg.scratchpadRoot = root + "/claude"
+        cfg.scratchRoots = []
+        cfg.scratchSessionBudgetGB = 1e-6
+        var skips: [Skip] = [], issues: [Issue] = []
+        let planned = ScratchpadJanitor.plan(cfg, guards: none, now: Date(), threads: .success([:]), skips: &skips, issues: &issues)
+            .map { String($0.target.dropFirst(root.count + session.count + 2)) }
+        XCTAssertEqual(planned, ["scratchpad/old-run"])
+    }
+
     func testFoldersOfLiveT3ThreadsStay() throws {
         var cfg = Config()
         cfg.scratchpadRoot = root + "/claude"

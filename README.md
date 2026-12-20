@@ -90,6 +90,7 @@ first.
 | Android emulators (AVDs) | unused for 7 days |
 | iOS simulator devices | shut down, and unused for 7 days (`lastUsedAt` from `simctl`) or their runtime is gone; deleted with `xcrun simctl delete` |
 | Agent scratch folders: Claude Code sessions (`/private/tmp/claude-<uid>/<project>/<session>`) and each folder in `scratchRoots` (T3 Code threads in `~/.t3/scratch`) | untouched for 3 days, and no unarchived T3 thread works in it |
+| Inside a live scratch session over 10 GB (`scratchSessionBudgetGB`): folders in its `scratchpad` (or in the thread folder) | untouched for 6 hours (`scratchSubfolderIdleHours`), oldest first until the session fits; in a git checkout only its build output goes |
 | Android system images | no AVD uses them and no emulator read them for 7 days |
 | Build output: `node_modules`, `.next` (beside `package.json`), `Pods` (beside a `Podfile`), Gradle `build`, `.gradle` and `.cxx`, Xcode `build` (beside a project), Cargo `target`, SwiftPM `.build` | it sits in a git checkout outside hidden folders (the folders in `projectRoots`, `~/.t3/projects` by default, are searched though hidden), and neither it nor that checkout changed for 5 days |
 | Xcode DerivedData anywhere those searches reach, such as a `-derivedDataPath` folder, found by the `info.plist` Xcode writes in it: its `Build`, `Index.noindex`, `ModuleCache.noindex` and other folders Xcode makes again (logs and test results stay) | nothing in it written and Xcode did not open it for 5 days, and no running `xcodebuild` builds into it |
