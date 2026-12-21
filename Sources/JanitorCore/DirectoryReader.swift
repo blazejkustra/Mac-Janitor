@@ -83,10 +83,15 @@ final class DirectoryReader {
         guard let name = values.nextName(if: returned.commonattr) else { return nil }
         let type = values.next(UInt32.self, if: returned.commonattr, has: ATTR_CMN_OBJTYPE)
         guard error == 0, let format = type.flatMap({ Self.modes[$0] }) else { return singleEntry(name, dir + "/" + name) }
+        // A missing time would read as 1970 and make the entry look long unused.
+        guard let modified = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_MODTIME),
+              let changed = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_CHGTIME),
+              let accessed = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_ACCTIME)
+        else { return singleEntry(name, dir + "/" + name) }
         var st = stat()
-        st.st_mtimespec = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_MODTIME) ?? timespec()
-        st.st_ctimespec = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_CHGTIME) ?? timespec()
-        st.st_atimespec = values.next(timespec.self, if: returned.commonattr, has: ATTR_CMN_ACCTIME) ?? timespec()
+        st.st_mtimespec = modified
+        st.st_ctimespec = changed
+        st.st_atimespec = accessed
         let permissions = values.next(UInt32.self, if: returned.commonattr, has: ATTR_CMN_ACCESSMASK) ?? 0
         st.st_mode = format | mode_t(permissions & 0o7777)
         st.st_ino = values.next(UInt64.self, if: returned.commonattr, has: ATTR_CMN_FILEID) ?? 0
