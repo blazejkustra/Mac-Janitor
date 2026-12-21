@@ -35,6 +35,21 @@ public enum FS {
         return st.st_mode & S_IFMT == S_IFDIR
     }
 
+    /// Whether `path` was certainly deleted. False when it or a folder above it cannot be read,
+    /// or when it may sit on a volume that is not mounted now, directly or through a symlink.
+    static func isDeleted(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.hasPrefix("/Volumes/") else { return false }
+        var nearest = path
+        var st = stat()
+        while lstat(nearest, &st) != 0 {
+            guard errno == ENOENT || errno == ENOTDIR else { return false }
+            nearest = (nearest as NSString).deletingLastPathComponent
+        }
+        guard nearest != path, stat(nearest, &st) == 0 else { return false }
+        let real = canonical(nearest)
+        return real != "/" && !(real + "/").hasPrefix("/Volumes/")
+    }
+
     /// Depth-first walk that never follows symlinks. `visit` returns false to
     /// skip a directory's contents; `stop` set to true ends the walk. Paths in
     /// `skipping` are not even stat'ed.
@@ -80,17 +95,17 @@ public enum FS {
     }
 
     /// Like `newestMTime`, but a file read also counts. Directory access times are
-    /// ignored: listing one, as this walk does, sets them.
-    public static func lastUsed(_ root: String, newerThan cutoff: Date? = nil) -> Date? {
-        func used(_ st: stat) -> Date {
-            guard st.st_mode & S_IFMT != S_IFDIR else { return mtime(st) }
+    /// ignored: listing one, as this walk does, sets them. So are reads of the file `unread`.
+    public static func lastUsed(_ root: String, newerThan cutoff: Date? = nil, ignoringReadsOf unread: String? = nil) -> Date? {
+        func used(_ path: String, _ st: stat) -> Date {
+            guard st.st_mode & S_IFMT != S_IFDIR, path != unread else { return mtime(st) }
             return max(mtime(st), Date(timeIntervalSince1970: TimeInterval(st.st_atimespec.tv_sec)))
         }
         guard let rootSt = lstatInfo(root) else { return nil }
-        var newest = used(rootSt)
+        var newest = used(root, rootSt)
         if let cutoff, newest > cutoff { return newest }
-        walk(root) { _, _, st, stop in
-            newest = max(newest, used(st))
+        walk(root) { path, _, st, stop in
+            newest = max(newest, used(path, st))
             if let cutoff, newest > cutoff { stop = true }
             return true
         }
