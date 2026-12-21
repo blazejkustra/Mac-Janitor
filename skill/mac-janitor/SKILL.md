@@ -16,7 +16,11 @@ J="/Applications/Mac Janitor.app/Contents/MacOS/MacJanitor"
 [ -x "$J" ] || J="$(command -v janitor)"
 ```
 
-Every command takes `--json`. Planning commands take about a minute (they fetch git remotes and ask
+`"$J" --help` prints every command and flag, `"$J" version` the version. Mac Janitor 1.0.9 and older
+open the app on these and never exit, so do not run them there; read the version with
+`defaults read "/Applications/Mac Janitor.app/Contents/Info" CFBundleShortVersionString`.
+
+Every command below takes `--json`. Planning commands take about a minute (they fetch git remotes and ask
 `gh` about PRs); run them once and reuse the output.
 
 | Command | What it gives |

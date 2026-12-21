@@ -10,6 +10,8 @@ public enum CLI {
     usage: janitor run [--dry-run] [--json] [--scheduled] [--progress] [--only <file>]
            janitor reset-cache
            janitor purge
+           janitor help
+           janitor version
 
       --dry-run      plan only; delete nothing and leave last-run.json alone
       --json         print the report as JSON instead of one line per action
@@ -21,6 +23,8 @@ public enum CLI {
 
       reset-cache    forget the saved preview; the app scans from scratch next launch
       purge          delete what earlier cleans moved aside but did not finish deleting
+      help           print this text, as does --help after any command
+      version        print the version of the app this executable belongs to
 
     \(AgentCLI.usage)
     """
@@ -54,15 +58,45 @@ public enum CLI {
         }
     }
 
-    /// Whether these arguments ask for a headless command rather than the applet.
+    static let commands: Set<String> = AgentCLI.commands.union(["run", "reset-cache", "purge"])
+    static let helpFlags: Set<String> = ["--help", "-h"]
+    static let helpWords: Set<String> = helpFlags.union(["help"])
+    static let versionWords: Set<String> = ["version", "--version", "-v"]
+
+    /// Whether these arguments ask for a headless command rather than the applet. macOS and
+    /// developers start the applet with none, or with flags (`-psn_...`, `-setupCompleted YES`).
     public static func handles(_ arguments: [String]) -> Bool {
-        arguments.first.map { ["run", "reset-cache", "purge"].contains($0) || AgentCLI.commands.contains($0) } ?? false
+        guard let first = arguments.first else { return false }
+        return !first.hasPrefix("-") || helpWords.contains(first) || versionWords.contains(first)
+    }
+
+    static func asksForHelp(_ arguments: [String]) -> Bool {
+        guard let first = arguments.first else { return false }
+        return helpWords.contains(first) || commands.contains(first) && !helpFlags.isDisjoint(with: arguments)
+    }
+
+    /// The version of the app bundle holding this executable; a bare developer build has none.
+    /// Run through a symlink such as `~/.local/bin/janitor`, `Bundle.main` misses that bundle.
+    static var version: String {
+        let app = Bundle.main.executableURL?.resolvingSymlinksInPath()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return app.flatMap(Bundle.init(url:))?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
 
     public static func main(_ arguments: [String]) -> Int32 {
+        guard let command = arguments.first else {
+            printError(usage)
+            return 2
+        }
+        if asksForHelp(arguments) { return printLine(usage) }
+        if versionWords.contains(command) { return printLine(version) }
+        guard commands.contains(command) else {
+            printError("janitor: unknown command \"\(command)\"\n\n\(usage)")
+            return 2
+        }
         if arguments == ["reset-cache"] { return resetCache() }
         if arguments == ["purge"] { return purge() }
-        if let command = arguments.first, AgentCLI.commands.contains(command) { return AgentCLI.main(arguments) }
+        if AgentCLI.commands.contains(command) { return AgentCLI.main(arguments) }
         guard let options = Options.parse(arguments) else {
             printError(usage)
             return 2
@@ -133,7 +167,10 @@ public enum CLI {
     }
 
     static func resetCache() -> Int32 {
-        let text = SavedPreview.discard() ? "Removed the saved preview." : "No saved preview."
+        printLine(SavedPreview.discard() ? "Removed the saved preview." : "No saved preview.")
+    }
+
+    static func printLine(_ text: String) -> Int32 {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
         return 0
     }

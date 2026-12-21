@@ -98,6 +98,34 @@ final class AgentCommandsTests: XCTestCase {
         }
     }
 
+    func testHelpVersionAndUnknownWordsNeverOpenTheApp() {
+        for word in ["help", "--help", "-h", "version", "--version", "-v", "skps", ""] {
+            XCTAssertTrue(CLI.handles([word]), word)
+        }
+        for launch in [[], ["-setupCompleted", "YES"], ["-psn_0_12345"], ["-AppleLanguages", "(pl)"],
+                       ["--snapshot", "/tmp"], ["--has-full-disk-access"]] {
+            XCTAssertFalse(CLI.handles(launch), "\(launch)")
+        }
+    }
+
+    func testHelpAfterAnyCommandOnlyPrintsUsage() {
+        for command in CLI.commands {
+            XCTAssertTrue(CLI.asksForHelp([command, "--help"]), command)
+            XCTAssertTrue(CLI.asksForHelp([command, "/x", "-h"]), command)
+            XCTAssertFalse(CLI.asksForHelp([command, "help"]), command)
+        }
+        XCTAssertTrue(CLI.asksForHelp(["help", "run"]))
+        XCTAssertFalse(CLI.asksForHelp(["skps", "--help"]))
+        XCTAssertFalse(CLI.asksForHelp([]))
+    }
+
+    func testExitStatusOfHelpVersionAndUnknownWords() {
+        XCTAssertEqual(CLI.main(["run", "--help"]), 0)
+        XCTAssertEqual(CLI.main(["--version"]), 0)
+        XCTAssertEqual(CLI.main(["skps"]), 2)
+        XCTAssertEqual(CLI.main([]), 2)
+    }
+
     // MARK: - Holders
 
     func testLsofHoldersCarryProcessPidAndKind() {
