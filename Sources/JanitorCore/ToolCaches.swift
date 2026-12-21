@@ -245,10 +245,10 @@ enum ToolCaches {
             a.error = "\(a.command?.first ?? "tool") not found"
             return a
         }
-        let before = FS.allocatedSize(a.target)
+        let before = FS.reclaimableSize(a.target)
         let dir = (tool as NSString).deletingLastPathComponent
         let r = runTool(["PATH=\(dir):\(Shell.path)", "HOMEBREW_NO_AUTO_UPDATE=1", tool] + command.dropFirst())
-        a.bytes = max(0, before - FS.allocatedSize(a.target))
+        a.bytes = max(0, before - FS.reclaimableSize(a.target))
         if r.ok {
             a.status = .removed
             try? FileManager.default.createDirectory(atPath: stampDir, withIntermediateDirectories: true)

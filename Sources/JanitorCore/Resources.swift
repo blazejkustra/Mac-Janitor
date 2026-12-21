@@ -273,12 +273,12 @@ enum ScratchpadJanitor {
     static func trim(_ workspace: String, session: String, cfg: Config, guards: Guards, now: Date,
                      skips: inout [Skip]) -> [Action] {
         let budget = Int64(cfg.scratchSessionBudgetGB * 1e9)
-        var size = FS.allocatedSize(session)
+        var size = FS.reclaimableSize(session)
         guard size > budget else { return [] }
         let cutoff = now.addingTimeInterval(-cfg.scratchSubfolderIdleHours * 3600)
         let idle = subfolders(workspace).flatMap(removableParts).compactMap { path -> (path: String, newest: Date, bytes: Int64)? in
             guard let newest = FS.newestMTime(path, newerThan: cutoff), newest <= cutoff else { return nil }
-            let bytes = FS.allocatedSize(path)
+            let bytes = FS.reclaimableSize(path)
             return bytes >= minimumPart ? (path, newest, bytes) : nil
         }
         let usage = "\(bytes(size)) of its \(bytes(budget)) budget"

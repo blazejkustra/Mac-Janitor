@@ -34,6 +34,9 @@ Every command below takes `--json`. Planning commands take about a minute (they 
 | `"$J" pin <path>` / `unpin <path>` | keep a path for good, or stop keeping it |
 | `"$J" stop-holders <path> [--pid <n>]` | lists the stale holders of a path; stops the pids named |
 
+`bytes` is what removing the path alone frees. `du` also counts blocks shared with APFS clones and
+hard links elsewhere, so it can show several times more; quote `bytes`.
+
 ## Steps
 
 1. Run `df -h ~`, then `skips --json` and `unknown --min-gb 1 --json`.

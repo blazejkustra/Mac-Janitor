@@ -124,6 +124,14 @@ of Apple daemons that macOS then closes to it, such as `~/Library/Caches/familyc
 your Apple Development or Developer ID certificate (or `MACJANITOR_SIGN_IDENTITY`), so the grant
 survives rebuilds; signed ad hoc, every rebuild is a new app to macOS.
 
+A size is what removing that item alone frees, so a clean frees at least the sum it shows. Blocks
+shared with an APFS clone or a hard link outside the item are left out (pnpm clones packages from
+its store, so a worktree's `node_modules` often frees far less than `du` or Finder shows), and blocks
+shared only inside it count once. The size limits in these rules use the same number, except the one
+for large files, which is file length. Docker images show the size Docker reports. Volumes that do
+not track clones show allocated bytes. Local Time Machine snapshots hold removed files until macOS
+deletes the snapshot.
+
 Removing a big tree costs one metadata update per file, minutes for millions of them. A clean
 from the applet therefore plans only the targets it acts on, without measuring them again, renames each into
 `~/Library/Application Support/MacJanitor/purge` and returns; a detached `rm` frees the space

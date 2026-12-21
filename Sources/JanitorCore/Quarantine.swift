@@ -74,7 +74,7 @@ public enum Quarantine {
         let folder = dir + "/" + stamp + "-" + UUID().uuidString.prefix(8)
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let entry = Entry(path: path, quarantined: folder + "/" + (path as NSString).lastPathComponent, reason: reason,
-                          bytes: FS.allocatedSize(path), movedAt: now)
+                          bytes: FS.reclaimableSize(path), movedAt: now)
         try JSONEncoder.janitor.encode(entry).write(to: URL(fileURLWithPath: folder + "/" + metaName))
         guard rename(path, entry.quarantined) == 0 else {
             let error = String(cString: strerror(errno))
