@@ -84,6 +84,7 @@ enum CacheJanitor {
             for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted()
             where name != ".DS_Store" && !name.hasPrefix("com.apple.") {
                 let path = root + "/" + name
+                guard !FS.isProtectedByMacOS(path) else { continue }
                 ScanProgress.folder(path)
                 guard !FS.isSymlink(path) else { continue }
                 let deletedProject = isDerivedData ? DerivedData.deletedProject(of: path) : nil

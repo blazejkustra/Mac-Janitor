@@ -129,6 +129,18 @@ public enum FS {
         return total
     }
 
+    /// Whether macOS's privacy protection keeps this process out of `path`, which it answers with
+    /// EPERM where file permissions give EACCES. It refuses removal too, unless the process has
+    /// Full Disk Access. Listing attributes stays allowed, so nothing else tells such a path apart.
+    static var isProtectedByMacOS: (String) -> Bool = { path in
+        let fd = open(path, O_RDONLY | O_NONBLOCK)
+        guard fd < 0 else {
+            close(fd)
+            return false
+        }
+        return errno == EPERM
+    }
+
     /// A per-user folder under /var/folders, such as `_CS_DARWIN_USER_TEMP_DIR`.
     static func darwinDir(_ name: Int32) -> String? {
         var buf = [CChar](repeating: 0, count: Int(PATH_MAX))

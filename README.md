@@ -119,7 +119,8 @@ No walk enters `~/Music` or `~/Pictures` (media libraries). The Trash, Desktop, 
 Downloads take Full Disk Access: add `Mac Janitor.app` under System Settings > Privacy & Security >
 Full Disk Access (the setup window opens that pane and shows when the grant lands). Previews, cleans
 and scheduled runs all run the app's own executable, so that one entry covers them. Without it a run
-skips those folders and reports an issue; it never makes macOS ask. `build-app.sh` signs the app with
+skips those folders and reports an issue; it never makes macOS ask. It also leaves alone the caches
+of Apple daemons that macOS then closes to it, such as `~/Library/Caches/familycircled`. `build-app.sh` signs the app with
 your Apple Development or Developer ID certificate (or `MACJANITOR_SIGN_IDENTITY`), so the grant
 survives rebuilds; signed ad hoc, every rebuild is a new app to macOS.
 

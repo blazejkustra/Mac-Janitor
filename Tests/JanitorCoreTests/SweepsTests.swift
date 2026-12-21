@@ -70,6 +70,38 @@ final class SweepsTests: XCTestCase {
         XCTAssertEqual(plan.first?.reason, "unused for 40 days")
     }
 
+    func testCachesMacOSProtectsAreLeftToMacOS() throws {
+        let real = FS.isProtectedByMacOS
+        defer { FS.isProtectedByMacOS = real }
+        FS.isProtectedByMacOS = { $0.hasSuffix("/familycircled") }
+        var cfg = Config()
+        cfg.cacheRoots = [root + "/Caches"]
+        for name in ["familycircled", "stale"] {
+            _ = try make("Caches/\(name)/blob")
+            backdate(root + "/Caches/" + name, days: 40)
+        }
+        var skips: [Skip] = []
+
+        XCTAssertEqual(CacheJanitor.plan(cfg, guards: none, now: Date(), skips: &skips).map(\.target), [root + "/Caches/stale"])
+        XCTAssertTrue(skips.isEmpty)
+    }
+
+    func testOnlyPrivacyProtectionCountsAsProtected() throws {
+        let locked = try make("locked/blob"), immutable = try make("immutable/blob")
+        chmod(root + "/locked", 0)
+        chflags(root + "/immutable", UInt32(UF_IMMUTABLE))
+        defer {
+            chmod(root + "/locked", 0o755)
+            chflags(root + "/immutable", 0)
+        }
+
+        for path in [root + "/locked", locked, root + "/immutable", immutable, root + "/missing"] {
+            XCTAssertFalse(FS.isProtectedByMacOS(path), path)
+        }
+        try XCTSkipIf(Privacy.hasFullDiskAccess, "macOS protects nothing from a process with Full Disk Access")
+        XCTAssertTrue(FS.isProtectedByMacOS("/Library/Application Support/com.apple.TCC/TCC.db"))
+    }
+
     func testBuildOutputNeedsItsMarkerAndAnIdleProject() throws {
         try repo("idle")
         _ = try make("idle/.gitignore", "node_modules/\nbuild/\n")
