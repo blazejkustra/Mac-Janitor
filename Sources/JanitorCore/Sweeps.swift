@@ -81,6 +81,7 @@ enum CacheJanitor {
             for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted()
             where name != ".DS_Store" && !name.hasPrefix("com.apple.") {
                 let path = root + "/" + name
+                guard !FS.isProtectedByMacOS(path) else { continue }
                 ScanProgress.folder(path)
                 guard !FS.isSymlink(path), let used = FS.lastUsed(path, newerThan: cutoff), used <= cutoff else { continue }
                 if let a = planPath(.cache, path, reason: "unused for \(days(used, now)) days",
