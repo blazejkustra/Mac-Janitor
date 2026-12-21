@@ -16,7 +16,7 @@ func planPath(_ category: Category, _ target: String, reason: String, cfg: Confi
 }
 
 /// A clean acts on what a preview measured; measuring again walks every file it is about to skip.
-func measure(_ path: String) -> Int64 { FS.deferRemoval ? 0 : FS.allocatedSize(path) }
+func measure(_ path: String) -> Int64 { FS.deferRemoval ? 0 : FS.reclaimableSize(path) }
 
 func removePath(_ a: Action) -> Action {
     var a = a

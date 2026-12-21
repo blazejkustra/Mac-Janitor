@@ -3,7 +3,7 @@ import Foundation
 /// A large folder that no category covers, for someone to look at by hand.
 public struct UnknownFolder: Codable, Equatable, Sendable {
     public var path: String
-    /// Allocated bytes, not counting the listed folders inside it.
+    /// What removing it frees, not counting the listed folders inside it.
     public var bytes: Int64
     public var lastModified: Date
 }
@@ -42,7 +42,7 @@ public enum UnknownFolders {
         var found: [UnknownFolder] = []
 
         struct Total {
-            var bytes: Int64 = 0
+            var size = ReclaimableSize()
             var newest = Date.distantPast
             /// Bytes already shown in `found`, at this folder or below it.
             var listed: Int64 = 0
@@ -62,16 +62,17 @@ public enum UnknownFolders {
                 if found == .artifact || found == .largeFile || isWorktreeRoot(name, in: dir) { continue }
                 if st.st_mode & S_IFMT == S_IFDIR {
                     let child = total(path, project: project, homeScanned: found == .folder)
-                    sum.bytes += child.bytes
+                    sum.size.add(child.size)
                     sum.listed += child.listed
                     sum.newest = max(sum.newest, child.newest)
                 } else {
-                    sum.bytes += Int64(st.st_blocks) * 512
+                    sum.size.add(path, st)
                 }
             }
-            if sum.bytes - sum.listed >= minBytes {
-                found.append(UnknownFolder(path: dir, bytes: sum.bytes - sum.listed, lastModified: sum.newest))
-                sum.listed = sum.bytes
+            let bytes = sum.size.bytes - sum.listed
+            if bytes >= minBytes {
+                found.append(UnknownFolder(path: dir, bytes: bytes, lastModified: sum.newest))
+                sum.listed = sum.size.bytes
             }
             return sum
         }

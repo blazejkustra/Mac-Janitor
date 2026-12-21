@@ -87,7 +87,7 @@ enum TempJanitor {
               ![".lock", ".pid", ".sock"].contains(where: name.hasSuffix),
               let used = FS.lastUsed(path, newerThan: cutoff), used <= cutoff else { return nil }
         let leftover = leftoverPrefixes.contains(where: name.hasPrefix)
-        guard FS.allocatedSize(path) >= (leftover ? leftoverMinBytes : otherMinBytes) else { return nil }
+        guard FS.reclaimableSize(path) >= (leftover ? leftoverMinBytes : otherMinBytes) else { return nil }
         return (path, "left in the temp folder, untouched for \(hours(used, now)) hours")
     }
 
@@ -104,7 +104,7 @@ enum TempJanitor {
         let app = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
             .replacingOccurrences(of: ".code_sign_clone", with: "")
         return (path, "copy of \(app) its browser left when it quit, \(hours(FS.mtime(st), now)) hours old; "
-                + "it shares space with the app, so it frees at most this much")
+                + "what it shares with the app is not counted")
     }
 
     /// Simulator temp folders whose device is in no device set and named by no running process.

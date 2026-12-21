@@ -141,6 +141,20 @@ public enum FS {
         return errno == EPERM
     }
 
+    /// What removing `root`, and nothing else, frees. Like `allocatedSize` it stops at mount points.
+    public static func reclaimableSize(_ root: String) -> Int64 {
+        guard let rootSt = lstatInfo(root) else { return 0 }
+        var size = ReclaimableSize()
+        size.add(root, rootSt)
+        if rootSt.st_mode & S_IFMT == S_IFDIR {
+            walk(root, skipping: mountPoints()) { path, _, st, _ in
+                size.add(path, st)
+                return true
+            }
+        }
+        return size.bytes
+    }
+
     /// A per-user folder under /var/folders, such as `_CS_DARWIN_USER_TEMP_DIR`.
     static func darwinDir(_ name: Int32) -> String? {
         var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
@@ -210,7 +224,7 @@ extension FS {
     }
 
     /// What `remove` deferred and is not unlinked yet.
-    public static var purgeBacklogBytes: Int64 { purgeEntries.reduce(0) { $0 + allocatedSize($1) } }
+    public static var purgeBacklogBytes: Int64 { purgeEntries.reduce(0) { $0 + reclaimableSize($1) } }
 
     /// Unlinks everything in `purgeDir`. Purges take turns, so one started while another
     /// runs picks up what arrived meanwhile.
@@ -220,7 +234,7 @@ extension FS {
         defer { if lockFD >= 0 { close(lockFD) } }
         var result = PurgeResult()
         for entry in purgeEntries {
-            let bytes = allocatedSize(entry)
+            let bytes = reclaimableSize(entry)
             do {
                 try removeTree(entry)
                 result.removed += 1

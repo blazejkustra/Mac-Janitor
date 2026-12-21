@@ -27,7 +27,7 @@ public enum Revalidation {
                 result.skips.append(Skip(category: a.category, target: a.target, reason: "\(a.reason), but \(veto)"))
                 continue
             }
-            a.bytes = FS.allocatedSize(path)
+            a.bytes = FS.reclaimableSize(path)
             result.actions.append(a)
         }
         return result

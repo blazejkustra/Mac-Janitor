@@ -196,7 +196,7 @@ public enum AgentCLI {
 
     static func skipItem(_ s: Skip, _ cfg: Config, _ details: Janitor.RunDetails) -> SkipItem {
         let path = location(s, cfg)
-        return SkipItem(path: path, category: s.category, bytes: s.bytes > 0 ? s.bytes : FS.allocatedSize(path),
+        return SkipItem(path: path, category: s.category, bytes: s.bytes > 0 ? s.bytes : FS.reclaimableSize(path),
                         reason: s.reason, kept: s.kept, cause: SkipCause(s), holders: distinct(details.guards.holders(in: path)),
                         worktree: worktree(containing: path, details))
     }
@@ -249,7 +249,7 @@ public enum AgentCLI {
         do { try Safety.check(path) } catch { protected = "\(error)" }
         let facts = worktree(containing: path, details)
         return Inspection(
-            path: path, exists: FS.exists(path), bytes: FS.allocatedSize(path),
+            path: path, exists: FS.exists(path), bytes: FS.reclaimableSize(path),
             lastModified: FS.newestMTime(path), pinnedBy: cfg.keepEntries(for: path), protected: protected,
             matches: matches, inside: all.filter { $0.path.hasPrefix(path + "/") }.sorted { $0.bytes > $1.bytes },
             holders: distinct(details.guards.holders(in: path)), worktree: facts,
@@ -311,7 +311,7 @@ public enum AgentCLI {
         }
         log("remove \(path) requested")
         let ids = ids(for: path, cfg)
-        let bytes = FS.allocatedSize(path)
+        let bytes = FS.reclaimableSize(path)
         let report = try Janitor.run(cfg, dryRun: false, only: ids, sizes: Dictionary(uniqueKeysWithValues: ids.map { ($0, bytes) }),
                                      log: log)
         if let a = report.actions.first(where: { location($0, cfg) == path }) {
@@ -336,7 +336,7 @@ public enum AgentCLI {
         let guards = try Guards.gather()
         if let refusal = Quarantine.refusal(path, cfg: cfg, guards: guards) { throw JanitorError("not removed: \(refusal)") }
         if !yes {
-            FileHandle.standardError.write(Data(("\(size(FS.allocatedSize(path))) \(path): no rule covers it.\n"
+            FileHandle.standardError.write(Data(("\(size(FS.reclaimableSize(path))) \(path): no rule covers it.\n"
                 + "Move it to the quarantine, deleted for good after 24 hours? [y/N] ").utf8))
             guard readAnswer()?.lowercased().hasPrefix("y") == true else { throw JanitorError("not removed: not confirmed") }
         }

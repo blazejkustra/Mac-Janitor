@@ -27,8 +27,8 @@ public struct Action: Codable, Sendable, Identifiable {
     public var category: Category
     public var target: String
     public var reason: String
-    /// Allocated size measured before removal. APFS clones and hard links make
-    /// the space actually freed smaller; `Report.freeBytesAfter` is the truth.
+    /// What removing `target` alone frees, measured before removal: at least this much goes
+    /// with the rest of a plan, whose items may share clones or hard links with each other.
     public var bytes: Int64
     public var status: Status
     public var error: String?
