@@ -6,6 +6,8 @@ enum DerivedData {
     static let regenerable = ["Build", "Index.noindex", "ModuleCache.noindex", "CompilationCache.noindex",
                               "SDKExplicitPrecompiledModules", "SDKStatCaches.noindex", "SourcePackages"]
     static let markers = ["Build", "ModuleCache.noindex", "Index.noindex"]
+    /// How long a folder whose project was deleted must sit unused before it goes.
+    static let deletedProjectIdleHours = 24.0
 
     static var processes: () -> [(pid: Int, command: String)]? = {
         let r = Shell.run(["ps", "-axww", "-o", "pid=,command="], timeout: 30)
@@ -27,6 +29,11 @@ enum DerivedData {
               let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               let workspace = plist["WorkspacePath"] as? String else { return nil }
         return Info(workspace: workspace, lastAccessed: plist["LastAccessedDate"] as? Date)
+    }
+
+    /// The project a DerivedData folder was built from, if it was deleted.
+    static func deletedProject(of root: String) -> String? {
+        info(root).map(\.workspace).flatMap { FS.isDeleted($0) ? $0 : nil }
     }
 
     static func isRoot(_ path: String) -> Bool {

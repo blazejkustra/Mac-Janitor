@@ -73,17 +73,26 @@ enum CacheJanitor {
     }
 
     /// Each entry directly in a root goes once nothing under it was written or read for
-    /// `cacheIdleDays`. macOS's own caches are left to macOS.
+    /// `cacheIdleDays`, or for the DerivedData of a deleted project, a day. macOS's own caches
+    /// are left to macOS.
     static func plan(_ cfg: Config, guards: Guards, now: Date, skips: inout [Skip]) -> [Action] {
-        let cutoff = now.addingTimeInterval(-cfg.cacheIdleDays * 86400)
+        let idleCutoff = now.addingTimeInterval(-cfg.cacheIdleDays * 86400)
+        let deletedProjectCutoff = max(idleCutoff, now.addingTimeInterval(-DerivedData.deletedProjectIdleHours * 3600))
         var actions: [Action] = []
         for root in cfg.cacheRoots.map(FS.canonical) {
+            let isDerivedData = (root as NSString).lastPathComponent == "DerivedData"
             for name in ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).sorted()
             where name != ".DS_Store" && !name.hasPrefix("com.apple.") {
                 let path = root + "/" + name
                 ScanProgress.folder(path)
-                guard !FS.isSymlink(path), let used = FS.lastUsed(path, newerThan: cutoff), used <= cutoff else { continue }
-                if let a = planPath(.cache, path, reason: "unused for \(days(used, now)) days",
+                guard !FS.isSymlink(path) else { continue }
+                let deletedProject = isDerivedData ? DerivedData.deletedProject(of: path) : nil
+                let cutoff = deletedProject == nil ? idleCutoff : deletedProjectCutoff
+                // Looking up the project reads its info.plist, which would count as use.
+                guard let used = FS.lastUsed(path, newerThan: cutoff, ignoringReadsOf: isDerivedData ? path + "/info.plist" : nil),
+                      used <= cutoff else { continue }
+                let gone = deletedProject.map { "its project \($0) no longer exists, " } ?? ""
+                if let a = planPath(.cache, path, reason: "\(gone)unused for \(days(used, now)) days",
                                     cfg: cfg, guards: guards, skips: &skips) { actions.append(a) }
             }
         }

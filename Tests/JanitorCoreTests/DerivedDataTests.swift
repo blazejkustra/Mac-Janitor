@@ -108,4 +108,90 @@ final class DerivedDataTests: XCTestCase {
         XCTAssertEqual(relative(report.actions.map(\.target)),
                        ["home/.t3/projects/app/build/DerivedDataSim/Build", "home/.t3/projects/app/build/DerivedDataSim/Index.noindex"])
     }
+
+    // MARK: - Deleted projects
+
+    func planCaches(guards: Guards = Guards(openPaths: [], launchAgentStrings: []), keep: [String] = []) -> (actions: [Action], skips: [Skip]) {
+        var cfg = Config()
+        cfg.cacheRoots = [root + "/DerivedData", root + "/Caches"]
+        cfg.keep = keep
+        var skips: [Skip] = []
+        return (CacheJanitor.plan(cfg, guards: guards, now: Date(), skips: &skips), skips)
+    }
+
+    func testDerivedDataOfADeletedProjectGoesAfterADay() throws {
+        try make("src/Live.xcodeproj/project.pbxproj")
+        try derivedData("DerivedData/Gone-a", workspace: root + "/src/clone/Gone.xcworkspace", days: 2)
+        try derivedData("DerivedData/Fresh-b", workspace: root + "/src/clone/Gone.xcworkspace", days: 0.5)
+        try derivedData("DerivedData/Live-c", workspace: root + "/src/Live.xcodeproj", days: 2)
+        try derivedData("DerivedData/LiveOld-d", workspace: root + "/src/Live.xcodeproj", days: 20)
+        try derivedData("Caches/Gone-e", workspace: root + "/src/clone/Gone.xcworkspace", days: 2)
+        try make("DerivedData/ModuleCache.noindex/f")
+        backdate(root + "/DerivedData/ModuleCache.noindex", days: 2)
+
+        let first = planCaches().actions
+        let again = planCaches().actions
+
+        XCTAssertEqual(relative(first.map(\.target)), ["DerivedData/Gone-a", "DerivedData/LiveOld-d"])
+        XCTAssertEqual(first.first?.reason, "its project \(root)/src/clone/Gone.xcworkspace no longer exists, unused for 2 days")
+        XCTAssertEqual(again.map(\.target), first.map(\.target))
+    }
+
+    func testReadingInfoPlistIsNoUseButReadingAProductIs() throws {
+        try derivedData("DerivedData/Listed", workspace: root + "/gone/A.xcodeproj", days: 2)
+        try derivedData("DerivedData/Used", workspace: root + "/gone/B.xcodeproj", days: 2)
+        setReadNow(root + "/DerivedData/Listed/info.plist")
+        setReadNow(root + "/DerivedData/Used/Build/f")
+
+        XCTAssertEqual(relative(planCaches().actions.map(\.target)), ["DerivedData/Listed"])
+    }
+
+    func setReadNow(_ path: String) {
+        var times = [timeval(tv_sec: time_t(Date().timeIntervalSince1970), tv_usec: 0),
+                     timeval(tv_sec: time_t(Date().addingTimeInterval(-2 * 86400).timeIntervalSince1970), tv_usec: 0)]
+        lutimes(path, &times)
+    }
+
+    func testPinsAndOpenFilesKeepTheDerivedDataOfADeletedProject() throws {
+        try derivedData("DerivedData/Pinned", workspace: root + "/gone/A.xcodeproj", days: 2)
+        try derivedData("DerivedData/Open", workspace: root + "/gone/B.xcodeproj", days: 2)
+        let guards = Guards(openPaths: [root + "/DerivedData/Open/Build/f"], launchAgentStrings: [])
+
+        let result = planCaches(guards: guards, keep: [root + "/DerivedData/Pinned"])
+
+        XCTAssertTrue(result.actions.isEmpty)
+        XCTAssertEqual(result.skips.map { SkipCause($0) }, [.inUse, .pinned])
+    }
+
+    func testARunByNamePlansTheSameItem() throws {
+        try derivedData("DerivedData/Gone-a", workspace: root + "/gone/A.xcodeproj", days: 2)
+        try derivedData("DerivedData/Gone-b", workspace: root + "/gone/B.xcodeproj", days: 2)
+        var cfg = Config()
+        cfg.worktreeSearchRoot = root
+        cfg.cacheRoots = [root + "/DerivedData"]
+        cfg.disabled = JanitorCore.Category.allCases.filter { $0 != .cache }
+
+        let report = try Janitor.run(cfg, dryRun: true, only: ["cache:\(root)/DerivedData/Gone-b"])
+
+        XCTAssertEqual(relative(report.actions.map(\.target)), ["DerivedData/Gone-b"])
+    }
+
+    func testOnlyACertainlyMissingPathIsDeleted() throws {
+        try make("src/file")
+        try make("locked/inner/f")
+        try FileManager.default.createSymbolicLink(atPath: root + "/drive", withDestinationPath: "/Volumes/janitor-unplugged/work")
+        chmod(root + "/locked", 0)
+        defer { chmod(root + "/locked", 0o755) }
+
+        XCTAssertTrue(FS.isDeleted(root + "/src/clone/App.xcodeproj"))
+        XCTAssertTrue(FS.isDeleted(root + "/src/file/App.xcodeproj"))
+        XCTAssertTrue(FS.isDeleted("/tmp/janitor-\(UUID().uuidString)/App.xcodeproj"))
+        XCTAssertTrue(FS.isDeleted("/private/tmp/janitor-\(UUID().uuidString)/App.xcodeproj"))
+        XCTAssertFalse(FS.isDeleted(root + "/src/file"))
+        XCTAssertFalse(FS.isDeleted(root + "/locked/inner/App.xcodeproj"))
+        XCTAssertFalse(FS.isDeleted(root + "/drive/App.xcodeproj"))
+        XCTAssertFalse(FS.isDeleted("/Volumes/janitor-unplugged/App.xcodeproj"))
+        XCTAssertFalse(FS.isDeleted("/janitor-missing/App.xcodeproj"))
+        XCTAssertFalse(FS.isDeleted("App.xcodeproj"))
+    }
 }
