@@ -55,16 +55,15 @@ public enum FS {
     /// `skipping` are not even stat'ed.
     static func walk(_ root: String, skipping: Set<String> = [],
                      _ visit: (_ path: String, _ name: String, _ st: stat, _ stop: inout Bool) -> Bool) {
+        let reader = DirectoryReader(skipping: skipping)
         var stack = [root]
         var stop = false
         while let dir = stack.popLast(), !stop {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
-            for name in names {
-                let path = dir + "/" + name
-                guard !skipping.contains(path), let st = lstatInfo(path) else { continue }
-                let descend = visit(path, name, st, &stop)
+            for entry in reader.entries(dir) ?? [] {
+                let path = dir + "/" + entry.name
+                let descend = visit(path, entry.name, entry.st, &stop)
                 if stop { return }
-                if descend && st.st_mode & S_IFMT == S_IFDIR { stack.append(path) }
+                if descend && entry.st.st_mode & S_IFMT == S_IFDIR { stack.append(path) }
             }
         }
     }
@@ -145,11 +144,13 @@ public enum FS {
     public static func reclaimableSize(_ root: String) -> Int64 {
         guard let rootSt = lstatInfo(root) else { return 0 }
         var size = ReclaimableSize()
-        size.add(root, rootSt)
-        if rootSt.st_mode & S_IFMT == S_IFDIR {
-            walk(root, skipping: mountPoints()) { path, _, st, _ in
-                size.add(path, st)
-                return true
+        size.add(rootSt, FileSpace(root, rootSt))
+        let reader = DirectoryReader(skipping: mountPoints(), measuringSpace: true)
+        var stack = rootSt.st_mode & S_IFMT == S_IFDIR ? [root] : []
+        while let dir = stack.popLast() {
+            for entry in reader.entries(dir) ?? [] {
+                if let space = entry.space { size.add(entry.st, space) }
+                if entry.st.st_mode & S_IFMT == S_IFDIR { stack.append(dir + "/" + entry.name) }
             }
         }
         return size.bytes

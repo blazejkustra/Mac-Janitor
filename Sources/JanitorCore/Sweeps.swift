@@ -209,15 +209,14 @@ struct HomeScan {
     static func scan(_ root: String, skipping: Set<String>, largeFileBytes: Int64?) -> HomeScan {
         var result = HomeScan()
         var stack: [(path: String, project: String?)] = [(root, nil)]
-        let skip = skipping.union(FS.mountPoints())
+        let reader = DirectoryReader(skipping: skipping.union(FS.mountPoints()))
         while let (dir, outer) = stack.popLast() {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
+            guard let entries = reader.entries(dir) else { continue }
             ScanProgress.folder(dir)
-            let project = names.contains(".git") ? dir : outer
-            for name in names {
-                let path = dir + "/" + name
-                guard !skip.contains(path), let st = FS.lstatInfo(path) else { continue }
-                switch classify(path, st, project: project, largeFileBytes: largeFileBytes) {
+            let project = entries.contains { $0.name == ".git" } ? dir : outer
+            for entry in entries {
+                let path = dir + "/" + entry.name
+                switch classify(path, entry.st, project: project, largeFileBytes: largeFileBytes) {
                 case .artifact: result.artifacts.append((path, project!))
                 case .derivedData: result.derivedData.append(path)
                 case .largeFile: result.largeFiles.append(path)

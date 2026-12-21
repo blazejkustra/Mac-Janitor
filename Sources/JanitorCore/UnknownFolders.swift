@@ -17,8 +17,9 @@ public enum UnknownFolders {
         let home = FS.canonical(FS.normalize(cfg.worktreeSearchRoot))
         let developer = home + "/Library/Developer"
         let covered = coveredRoots(cfg, home: home)
-        var walk = Walk(skipping: Set(Privacy.unwalked() + [home + "/Library"]).union(FS.mountPoints()),
-                        covered: covered, minBytes: minBytes,
+        let skipping = Set(Privacy.unwalked() + [home + "/Library"]).union(FS.mountPoints()).union(covered)
+        var walk = Walk(reader: DirectoryReader(skipping: skipping, measuringSpace: true),
+                        minBytes: minBytes,
                         largeFileBytes: Int64(cfg.largeFileMinGB * 1e9))
         _ = walk.total(home, project: nil, homeScanned: true)
         if FS.isDirectory(developer) { _ = walk.total(developer, project: nil, homeScanned: false) }
@@ -35,8 +36,7 @@ public enum UnknownFolders {
     }
 
     struct Walk {
-        let skipping: Set<String>
-        let covered: Set<String>
+        let reader: DirectoryReader
         let minBytes: Int64
         let largeFileBytes: Int64
         var found: [UnknownFolder] = []
@@ -50,23 +50,23 @@ public enum UnknownFolders {
 
         /// `homeScanned`: the run's home walk reaches `dir`, so its build output and large files are covered.
         mutating func total(_ dir: String, project outer: String?, homeScanned: Bool) -> Total {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir),
-                  !isLinkedWorktree(dir, names: names) else { return Total() }
-            let project = names.contains(".git") ? dir : outer
+            guard let entries = reader.entries(dir) else { return Total() }
+            let isCheckout = entries.contains { $0.name == ".git" }
+            if isCheckout && isLinkedWorktree(dir) { return Total() }
+            let project = isCheckout ? dir : outer
             var sum = Total()
-            for name in names {
-                let path = dir + "/" + name
-                guard !skipping.contains(path), !covered.contains(path), let st = FS.lstatInfo(path) else { continue }
+            for entry in entries {
+                let path = dir + "/" + entry.name, st = entry.st
                 sum.newest = max(sum.newest, FS.mtime(st))
                 let found = homeScanned ? HomeScan.classify(path, st, project: project, largeFileBytes: largeFileBytes) : nil
-                if found == .artifact || found == .largeFile || isWorktreeRoot(name, in: dir) { continue }
+                if found == .artifact || found == .largeFile || isWorktreeRoot(entry.name, in: dir) { continue }
                 if st.st_mode & S_IFMT == S_IFDIR {
                     let child = total(path, project: project, homeScanned: found == .folder)
                     sum.size.add(child.size)
                     sum.listed += child.listed
                     sum.newest = max(sum.newest, child.newest)
-                } else {
-                    sum.size.add(path, st)
+                } else if let space = entry.space {
+                    sum.size.add(st, space)
                 }
             }
             let bytes = sum.size.bytes - sum.listed
@@ -77,8 +77,8 @@ public enum UnknownFolders {
             return sum
         }
 
-        func isLinkedWorktree(_ dir: String, names: [String]) -> Bool {
-            names.contains(".git") && WorktreeJanitor.gitdir(of: dir).map(WorktreeJanitor.isWorktreeGitdir) == true
+        func isLinkedWorktree(_ dir: String) -> Bool {
+            WorktreeJanitor.gitdir(of: dir).map(WorktreeJanitor.isWorktreeGitdir) == true
         }
 
         func isWorktreeRoot(_ name: String, in dir: String) -> Bool {
