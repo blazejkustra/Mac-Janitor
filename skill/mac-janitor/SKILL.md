@@ -1,6 +1,6 @@
 ---
 name: mac-janitor
-description: Review and free disk space on a Mac with Mac Janitor's CLI. Use when the user says the disk is full, asks to clean their Mac or free space, asks what takes up space, or asks why Mac Janitor did not clean something (a worktree, node_modules, a simulator, a cache).
+description: Review and free disk space on a Mac with Mac Janitor's CLI. Use when the user says the disk is full, asks to clean their Mac or free space, asks what takes up space or what they can delete, mentions "storage" or "Developer takes so much", shares a disk usage screenshot, or asks why Mac Janitor did not clean something (a worktree, node_modules, a simulator, a cache).
 ---
 
 # Mac Janitor disk review
@@ -37,9 +37,23 @@ Every command below takes `--json`. Planning commands take about a minute (they 
 `bytes` is what removing the path alone frees. `du` also counts blocks shared with APFS clones and
 hard links elsewhere, so it can show several times more; quote `bytes`.
 
+## What Mac Janitor leaves alone
+
+Check these yourself, since they can be large and no rule removes them:
+
+| Item | Look with | Advice |
+|---|---|---|
+| Simulator runtimes (5-10 GB each) | `xcrun simctl runtime list` | keep the newest one or two; the user runs `xcrun simctl runtime delete <id>` |
+| Android NDKs and build-tools | `du -sh ~/Library/Android/sdk/{ndk,build-tools}/*` | keep the exact versions current projects use (React Native 0.79 to 0.88: NDK 27.1.12297006; Android Gradle plugin 9 default: 28.2.13676358); Gradle downloads missing ones |
+| `~/.konan`, `~/.serverless`, old Node versions in `~/.nvm/versions/node`, games, app data | `du -sh <path>` | the user decides |
+
+- Keep `~/Library/Developer/Xcode/Archives`: it is needed to read crash reports.
+- Android system images are covered: a run removes those no emulator uses. Ask about a `ps16k` one
+  (16 KB page size testing) and `pin` it if the user wants it kept.
+
 ## Steps
 
-1. Run `df -h ~`, then `skips --json` and `unknown --min-gb 1 --json`.
+1. Run `df -h ~`, then `skips --json` and `unknown --min-gb 1 --json`, and check the table above.
 2. Check each candidate with the tool that knows it:
    - Holders: `ps -o pid,etime,command -p <pid>`. An idle shell or a dead dev server differs from an
      editor with unsaved work.
@@ -49,7 +63,8 @@ hard links elsewhere, so it can show several times more; quote `bytes`.
      booted.
    - Unknown folders: `ls -la`, `du -sh <path>/* | sort -h | tail`, and what made it (a tool's
      cache, a download, a project).
-3. Sort every item into one of three lists, one line each with size and reason:
+3. Sort every item into one of three lists, one line each with size, reason and what
+   deleting it costs (a rebuild, a download, nothing), biggest first:
    - **Safe**: a rule would take it once the holder is gone, or it is plainly regenerable.
    - **Needs the user**: unpushed work, open PRs, media, anything you cannot prove is regenerable.
    - **Keep**: in active use, or the user's own data.
@@ -68,6 +83,8 @@ hard links elsewhere, so it can show several times more; quote `bytes`.
 
 - Never delete with `rm`, `trash`, `git worktree remove` or `simctl delete`. Only `janitor remove`,
   and only after the user confirms that item.
+- Simulator runtimes, NDKs and build-tools match no category, so plain `janitor remove` refuses them.
+  Give the user the exact command to run; do not run it yourself.
 - Never stop a process or shut down a simulator without asking.
 - `unknown` folders match no category, so plain `remove` refuses them. Tell the user what each is;
   only for one the user names, use `remove <path> --uncovered --yes --reason "<the user's words>"`.
